@@ -1,0 +1,19 @@
+[Unit]
+Description=Agent Shield host defense daemon
+After=network.target nftables.service systemd-journald.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/agent-shield run
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=78
+UMask=0077
+RuntimeDirectory=agent-shield
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

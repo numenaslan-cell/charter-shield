@@ -1,0 +1,238 @@
+{
+  "mode": "enforce",
+  "admin_allowlist": [],
+  "protected_accounts": [
+    "root"
+  ],
+  "sources": {
+    "ssh": "journald",
+    "auth_log": "/var/log/auth.log",
+    "web_logs": [
+      "/var/log/nginx/access.log",
+      "/var/log/apache2/access.log"
+    ],
+    "login_hook_files": [],
+    "login_hook_group": "",
+    "packet_capture": true,
+    "capture_interfaces": [],
+    "host_monitor": true,
+    "poll_seconds": 1
+  },
+  "response": {
+    "temp_ban_seconds": 900,
+    "rate_limit_seconds": 600,
+    "rate_limit_per_second": 5,
+    "rate_limit_burst": 10,
+    "max_auto_bans_per_minute": 60,
+    "repeat_bans_for_perm": 3,
+    "repeat_window_seconds": 86400,
+    "approval_timeout_seconds": 3600,
+    "max_pending": 20,
+    "cooldown_seconds": 300,
+    "min_subnet_prefix_v4": 16,
+    "min_subnet_prefix_v6": 48
+  },
+  "rules": {
+    "spray_single": {
+      "enabled": true,
+      "window": 300,
+      "min_users": 5,
+      "max_avg_per_user": 3,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "bruteforce": {
+      "enabled": true,
+      "window": 300,
+      "min_failures": 10,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "lockout_guard": {
+      "enabled": true,
+      "window": 900,
+      "assumed_lockout": 5,
+      "trigger_failures": 3,
+      "min_source_failures": 2,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "spray_distributed": {
+      "enabled": true,
+      "window": 600,
+      "min_users": 15,
+      "min_sources": 3,
+      "max_avg_per_user": 3,
+      "min_source_failures": 2,
+      "subnet_min_sources": 3,
+      "action": "temp_ban",
+      "propose": "block_subnet"
+    },
+    "success_after_attack": {
+      "enabled": true,
+      "window": 1800,
+      "min_user_failures": 3,
+      "action": "temp_ban",
+      "propose": "lock_account"
+    },
+    "portscan": {
+      "enabled": true,
+      "window": 60,
+      "min_ports": 15,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "web_404": {
+      "enabled": true,
+      "window": 60,
+      "warn_count": 10,
+      "ban_count": 25,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "web_probe": {
+      "enabled": true,
+      "window": 300,
+      "min_hits": 3,
+      "action": "temp_ban",
+      "propose": "",
+      "patterns": [
+        "/.env",
+        "/.git/",
+        "/.aws/",
+        "/.ssh/",
+        "/wp-config",
+        "/phpmyadmin",
+        "/vendor/phpunit",
+        "/actuator",
+        "/server-status",
+        "/cgi-bin/",
+        "/boaform",
+        "/hnap1",
+        "../",
+        "/etc/passwd",
+        "/.ds_store",
+        "/config.json.bak",
+        "/backup.sql",
+        "/solr/admin",
+        "/manager/html"
+      ]
+    },
+    "tempo_fast": {
+      "enabled": true,
+      "window": 10,
+      "min_requests": 100,
+      "action": "rate_limit",
+      "propose": "",
+      "ignore_suffixes": [
+        ".css",
+        ".js",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".svg",
+        ".ico",
+        ".woff",
+        ".woff2",
+        ".webp"
+      ]
+    },
+    "tempo_regular": {
+      "enabled": true,
+      "min_intervals": 30,
+      "max_cv": 0.1,
+      "max_mean_interval": 10,
+      "action": "log",
+      "propose": ""
+    },
+    "web_spawn": {
+      "enabled": true,
+      "action": "log",
+      "propose": "kill_process",
+      "also_propose": "cut_egress",
+      "programs": [
+        "sh",
+        "bash",
+        "dash",
+        "zsh",
+        "ash",
+        "ksh",
+        "nc",
+        "ncat",
+        "netcat",
+        "socat",
+        "curl",
+        "wget",
+        "whoami",
+        "id",
+        "uname",
+        "busybox"
+      ],
+      "allow_cmdlines": []
+    },
+    "web_outbound": {
+      "enabled": true,
+      "action": "log",
+      "propose": "cut_egress",
+      "allow": []
+    },
+    "tunnel": {
+      "enabled": true,
+      "action": "log",
+      "propose": "kill_process",
+      "names": [
+        "frpc",
+        "frps",
+        "frp",
+        "chisel",
+        "ngrok",
+        "gost",
+        "ligolo",
+        "ligolo-ng",
+        "earthworm",
+        "ew_for_linux64",
+        "nps",
+        "npc",
+        "revsocks",
+        "bore",
+        "localtonet",
+        "pinggy"
+      ],
+      "allow_cmdlines": []
+    },
+    "webshell_file": {
+      "enabled": true,
+      "action": "log",
+      "propose": "cut_egress",
+      "rescan_seconds": 30,
+      "extensions": [
+        ".php",
+        ".php3",
+        ".php4",
+        ".php5",
+        ".php7",
+        ".phtml",
+        ".phar",
+        ".jsp",
+        ".jspx",
+        ".asp",
+        ".aspx",
+        ".ashx",
+        ".cgi",
+        ".pl",
+        ".py",
+        ".sh"
+      ],
+      "allow_dirs": []
+    }
+  },
+  "host": {
+    "web_accounts": [
+      "www-data"
+    ],
+    "web_roots": [
+      "/var/www"
+    ]
+  }
+}

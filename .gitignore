@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.qcow2
+*.img
+*.iso
+vmkey*
+id_*
+*.pem
+*.key
+key
+log.jsonl
+.work/

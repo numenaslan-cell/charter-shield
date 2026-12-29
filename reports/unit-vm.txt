@@ -1,0 +1,27 @@
+test_allowlisted_ignored (tests.test_shield.T.test_allowlisted_ignored) ... ok
+test_approval_exact (tests.test_shield.T.test_approval_exact) ... ok
+test_auto_cannot_do_high_risk (tests.test_shield.T.test_auto_cannot_do_high_risk) ... ok
+test_binding (tests.test_shield.T.test_binding) ... ok
+test_bruteforce_and_guard (tests.test_shield.T.test_bruteforce_and_guard) ... ok
+test_budget_and_escalation (tests.test_shield.T.test_budget_and_escalation) ... ok
+test_config_guards (tests.test_shield.T.test_config_guards) ... ok
+test_deny_expire_recheck (tests.test_shield.T.test_deny_expire_recheck) ... ok
+test_distributed (tests.test_shield.T.test_distributed) ... ok
+test_host (tests.test_shield.T.test_host) ... ok
+test_lock_release_replay (tests.test_shield.T.test_lock_release_replay) ... ok
+test_log_tamper (tests.test_shield.T.test_log_tamper) ... ok
+test_monitor_no_side_effect (tests.test_shield.T.test_monitor_no_side_effect) ... ok
+test_parse_ssh (tests.test_shield.T.test_parse_ssh) ... ok
+test_parse_web_hook (tests.test_shield.T.test_parse_web_hook) ... ok
+test_portscan (tests.test_shield.T.test_portscan) ... ok
+test_safety (tests.test_shield.T.test_safety) ... ok
+test_spray_single (tests.test_shield.T.test_spray_single) ... ok
+test_success_after (tests.test_shield.T.test_success_after) ... ok
+test_tail_rotation (tests.test_shield.T.test_tail_rotation) ... ok
+test_tempo (tests.test_shield.T.test_tempo) ... ok
+test_web (tests.test_shield.T.test_web) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 1.475s
+
+OK

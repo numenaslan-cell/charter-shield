@@ -1,0 +1,98 @@
+"""設定檔：預設值在 config/default.json（受雜湊綁定），管理者在 /etc/agent-shield/config.json 覆寫。
+分級界線寫死在程式裡，設定檔不能把高風險動作改成自動。"""
+import copy, ipaddress, json, os, re
+from pathlib import Path
+from .util import read_private, strict_json
+
+ROOT = Path(__file__).resolve().parent.parent
+AUTO_ACTIONS = ("log", "rate_limit", "temp_ban")
+HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress")
+MAX_TEMP_BAN = 86400
+HOST_RULES = ("web_spawn", "web_outbound", "tunnel", "webshell_file")
+# 每條規則能提出哪些高風險動作（取決於它手上有什麼目標）
+ALLOWED_PROPOSALS = {
+    "spray_distributed": ("block_subnet",),
+    "success_after_attack": ("lock_account", "perm_ban"),
+    "web_spawn": ("kill_process", "cut_egress"),
+    "web_outbound": ("cut_egress",),
+    "tunnel": ("kill_process",),
+    "webshell_file": ("cut_egress",),
+}
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def defaults():
+    return strict_json((ROOT / "config" / "default.json").read_text(encoding="utf-8"))
+
+
+def _merge(base, over, path=""):
+    if not isinstance(over, dict):
+        raise ConfigError(f"{path or '設定'} 必須是物件")
+    for k, v in over.items():
+        p = f"{path}.{k}" if path else k
+        if k not in base:
+            raise ConfigError(f"未知的設定：{p}")
+        b = base[k]
+        if isinstance(b, dict):
+            _merge(b, v, p)
+            continue
+        if isinstance(b, bool):
+            ok = isinstance(v, bool)
+        elif isinstance(b, (int, float)):
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+        elif isinstance(b, list):
+            ok = isinstance(v, list) and all(isinstance(x, str) for x in v)
+        else:
+            ok = isinstance(v, str)
+        if not ok:
+            raise ConfigError(f"{p} 的值不合法")
+        base[k] = v
+    return base
+
+
+def validate(cfg):
+    if cfg["mode"] not in ("enforce", "monitor"):
+        raise ConfigError("mode 只能是 enforce 或 monitor")
+    for n in cfg["admin_allowlist"] + cfg["rules"]["web_outbound"]["allow"]:
+        try:
+            ipaddress.ip_network(n, strict=False)
+        except ValueError:
+            raise ConfigError(f"不合法的位址：{n}")
+    if cfg["mode"] == "enforce" and not cfg["admin_allowlist"]:
+        raise ConfigError("enforce 模式必須先設定 admin_allowlist，避免把管理者鎖在外面")
+    if cfg["sources"]["ssh"] not in ("journald", "file", "off"):
+        raise ConfigError("sources.ssh 只能是 journald、file 或 off")
+    r = cfg["response"]
+    if r["temp_ban_seconds"] > MAX_TEMP_BAN or r["rate_limit_seconds"] > MAX_TEMP_BAN:
+        raise ConfigError(f"自動處置最長 {MAX_TEMP_BAN} 秒；更久請走永久封鎖審批")
+    if not 8 <= r["min_subnet_prefix_v4"] <= 32 or not 16 <= r["min_subnet_prefix_v6"] <= 128:
+        raise ConfigError("網段下限不合理")
+    for name, rule in cfg["rules"].items():
+        if rule["action"] not in AUTO_ACTIONS:
+            raise ConfigError(f"{name}.action={rule['action']} 不是可自動執行的動作")
+        if name in HOST_RULES and rule["action"] != "log":
+            raise ConfigError(f"{name} 是主機端規則，自動處置只能是 log")
+        for key in ("propose", "also_propose"):
+            p = rule.get(key, "")
+            if p and p not in ALLOWED_PROPOSALS.get(name, ("perm_ban",)):
+                raise ConfigError(f"{name}.{key}={p} 不適用")
+    g = cfg["rules"]["lockout_guard"]
+    if g["trigger_failures"] >= g["assumed_lockout"]:
+        raise ConfigError("lockout_guard.trigger_failures 必須小於 assumed_lockout，才能搶在鎖帳號之前")
+    for a in cfg["protected_accounts"] + cfg["host"]["web_accounts"]:
+        if not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", a):
+            raise ConfigError(f"不合法的帳號：{a}")
+    return cfg
+
+
+def build(over=None):
+    return validate(_merge(copy.deepcopy(defaults()), over or {}))
+
+
+def load(path):
+    if not os.path.exists(path):
+        raise ConfigError(f"找不到設定檔 {path}")
+    return build(strict_json(read_private(path).decode("utf-8")))

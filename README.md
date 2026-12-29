@@ -1,0 +1,99 @@
+# Agent Shield（暫定名）v0.1.0 原型
+
+發起與構想：陳嗣傑 Messiah D（GitHub @numenaslan-cell）。AI 協助實作。
+
+在 Linux 伺服器上偵測並阻擋自動化、AI 代理驅動的攻擊，沿用 Messiahs（AI憲法）的三個骨架：規則文件與程式碼以 SHA-256 綁定、高風險動作經人工批准閘門、HMAC 串鏈紀錄。
+
+> 這是原型，只在一台 Debian 13 測試 VM 上由開發方自行測過，沒有獨立檢驗。
+
+## 架構
+
+```
+sshd(journald/auth.log) ─┐
+nginx/apache access.log ─┤
+登入掛勾(socket/JSONL) ──┼→ 偵測規則 → 處置閘門 ─┬→ 自動：記錄／限速／暫時封鎖（nftables）
+TCP SYN 擷取 ────────────┤                       └→ 待審：人工逐字確認後才執行
+程序啟動／對外連線／新檔 ─┘                              ↓
+                                                  HMAC 串鏈紀錄
+```
+
+| 檔案 | 用途 |
+|---|---|
+| CONSTITUTION.md | 守門規約與程式雜湊表 |
+| config/default.json | 預設門檻與處置 |
+| shield/collect.py | 事件來源 |
+| shield/detect.py | 偵測規則 |
+| shield/gate.py | 分級處置與審批 |
+| shield/firewall.py | nftables（只用 `inet agent_shield`） |
+| shield/auditlog.py | HMAC 紀錄 |
+| shield/daemon.py, cli.py | 常駐程式與指令 |
+| sim/ | 測試環境與無害模擬器 |
+
+## 安裝
+
+需要 Debian 12 以上、systemd、Python 3.11+、nftables。
+
+```
+sudo ./install.sh install --allow <你的管理 IP> --admin <你的帳號> --monitor
+sudo agent-shield events            # 觀察一段時間，確認沒有誤判
+sudoedit /etc/agent-shield/config.json   # 把 mode 改成 enforce
+sudo systemctl restart agent-shield
+```
+
+`/etc/agent-shield/config.json` 只寫要覆寫的項目，可覆寫的鍵見 `config/default.json`。
+
+## 指令
+
+```
+agent-shield status [--json]
+agent-shield doctor
+agent-shield verify-log [--anchor N:MAC]
+agent-shield events [-n 20] [--event detection]
+agent-shield approve <id> [--confirm "批准 <id> <目標>"]
+agent-shield deny <id>
+agent-shield unban <IP|網段|帳號>
+agent-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egress> <目標>
+agent-shield report-login <ip> <user> <ok|fail> [--service web]
+```
+
+## 預設偵測規則
+
+| 規則 | 門檻 | 自動 | 提出審批 |
+|---|---|---|---|
+| spray_single | 300 秒內同一來源 ≥5 個帳號，平均每帳號 ≤3 次 | 暫時封鎖 | |
+| bruteforce | 300 秒內同一來源失敗 ≥10 次 | 暫時封鎖 | |
+| lockout_guard | 900 秒內同一帳號失敗 ≥3 次（假設 5 次鎖帳號），且該來源 ≥2 次；來源分散時只警示 | 暫時封鎖 | |
+| spray_distributed | 600 秒內 ≥15 個帳號、≥3 個來源；失敗 ≥2 次的來源被封 | 暫時封鎖 | 同 /24 有 ≥3 個來源時封鎖網段 |
+| success_after_attack | 1800 秒內，可疑來源或失敗 ≥3 次的帳號登入成功 | 暫時封鎖 | 鎖定帳號（限 ssh） |
+| portscan | 60 秒內 ≥15 個不同 TCP 埠 | 暫時封鎖 | |
+| web_404 | 60 秒內 10 次 404 限速、25 次封鎖 | 限速→暫時封鎖 | |
+| web_probe | 300 秒內命中已知探測路徑 ≥3 次 | 暫時封鎖 | |
+| tempo_fast（啟發式） | 10 秒內 ≥100 個非靜態請求 | 限速 | |
+| tempo_regular（啟發式） | 連續 30 個間隔，變異係數 ≤0.1，平均 ≤10 秒 | 記錄 | |
+| web_spawn | 網頁帳號啟動 shell 或常見工具 | 記錄 | 終止程序、切斷對外連線 |
+| web_outbound | 網頁帳號主動連往非本機位址 | 記錄 | 切斷對外連線 |
+| tunnel | ssh -R 或 frp、chisel、ngrok 等名稱 | 記錄 | 終止程序 |
+| webshell_file | 網站目錄新增腳本副檔名的檔案（每 30 秒比對） | 記錄 | 切斷對外連線 |
+
+暫時封鎖 900 秒；限速為每秒 5 條新連線（突發 10），持續 600 秒。同一 IP 24 小時內被封 3 次會提出永久封鎖。每分鐘最多自動封 60 個 IP。待審請求 1 小時後失效。
+
+## 串接
+
+- 登入掛勾：設定 `sources.login_hook_group`，應用程式對 `/run/agent-shield/hook.sock` 寫一行 `{"ip":"198.51.100.7","user":"amy","success":false,"service":"web"}`。也可以寫進 `sources.login_hook_files` 指定的檔案。
+- 毫秒精度：在 nginx 的 log_format 最後加上 ` msec=$msec`。沒有的話，平均間隔不到 2 秒的節奏不判斷。
+- 網站在 CDN 或反向代理後面時，本版不支援（會把代理的 IP 當成來源）。
+
+## 測試
+
+```
+python3 -m unittest tests.test_shield
+python3 tests/gaps.py
+# 只在拋棄式 VM 內，需要 nginx：
+ASHIELD_LAB=yes sudo -E python3 sim/e2e.py
+```
+
+改過程式後執行 `python3 tools/bind.py` 更新附錄雜湊。結果見 TEST_REPORT.md。
+
+## 授權
+
+程式碼 PolyForm Noncommercial 1.0.0（LICENSE）；CONSTITUTION.md 文字 CC BY-NC 4.0（LICENSE-TEXT.md）。© 2026 陳嗣傑 Messiah D
