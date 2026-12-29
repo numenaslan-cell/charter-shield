@@ -7,7 +7,7 @@ from .util import read_private, strict_json
 ROOT = Path(__file__).resolve().parent.parent
 AUTO_ACTIONS = ("log", "rate_limit", "temp_ban", "hold", "guard_account")
 HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress",
-             "purge", "egress_on", "egress_off", "egress_allow", "egress_deny")
+             "purge", "egress_on", "egress_enable", "egress_off", "egress_allow", "egress_deny")
 MAX_TEMP_BAN = 86400
 HOST_RULES = ("web_spawn", "reverse_shell", "web_outbound", "tunnel", "webshell_file")
 # 每條規則能提出哪些高風險動作（取決於它手上有什麼目標）
@@ -118,6 +118,18 @@ def validate(cfg):
                 ipaddress.ip_network(n, strict=False)
             except ValueError:
                 raise ConfigError(f"不合法的位址：{n}")
+    s = cfg["shielding"]
+    if s["storm"]["seconds"] > MAX_TEMP_BAN or s["ssh_strict"]["hold_seconds"] > MAX_TEMP_BAN:
+        raise ConfigError(f"自動處置最長 {MAX_TEMP_BAN} 秒")
+    for p in s["ssh_meter"]["ports"] + cfg["egress"]["local_block_ports"]:
+        if not p.isdigit() or not 0 < int(p) < 65536:
+            raise ConfigError(f"不合法的埠：{p}")
+    for p in cfg["egress"]["extra_block_sockets"]:
+        if not re.fullmatch(r"/[\w./*-]+", p) or ".." in p:
+            raise ConfigError(f"不合法的 socket 路徑：{p}")
+    for c in h["callbacks"]:
+        if not re.fullmatch(r"http://127\.0\.0\.1:\d{2,5}/[\w./-]*", c):
+            raise ConfigError("hooks.callbacks 只能是 http://127.0.0.1:埠/路徑")
     for a in cfg["protected_accounts"] + cfg["host"]["web_accounts"]:
         if not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", a):
             raise ConfigError(f"不合法的帳號：{a}")

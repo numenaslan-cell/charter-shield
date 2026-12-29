@@ -1,20 +1,21 @@
 
 ===== Agent Shield Doctor 自我檢查 =====
 PASS Python 3.13.5
-PASS 規則文件與 25 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
 PASS nftables
 PASS 設定檔有效，模式 enforce
 PASS 程式檔權限正確（root 擁有，他人不可寫）
 PASS 管理者白名單：10.0.2.2
 WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
 PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
 PASS HMAC 紀錄鏈完整（1 筆）
 PASS agent-shield 服務執行中
 PASS nft 規則表 inet agent_shield 存在
-PASS 事件來源：sshd:journald, web:/var/log/nginx/access.log, syn-capture, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+PASS 事件來源：sshd:journald, web:/var/log/nginx/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
 WARN 網頁服務帳號的連外管制未啟用
 PASS auth_request 服務 127.0.0.1:8899
-DOCTOR SUMMARY pass=12 warn=2 fail=0
+DOCTOR SUMMARY pass=13 warn=2 fail=0
  
 PASS install 
 PASS simulator refuses outside namespace 
@@ -24,34 +25,35 @@ PASS monitor: recorded as monitor
 == enforce mode ==
 ===== Agent Shield Doctor 自我檢查 =====
 PASS Python 3.13.5
-PASS 規則文件與 25 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
 PASS nftables
 PASS 設定檔有效，模式 enforce
 PASS 程式檔權限正確（root 擁有，他人不可寫）
 PASS 管理者白名單：10.0.2.2, 192.0.2.50
 WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
 PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
 PASS HMAC 紀錄鏈完整（8 筆）
 PASS agent-shield 服務執行中
 PASS nft 規則表 inet agent_shield 存在
-PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, hook:/run/ashield-lab/hook.jsonl, syn-capture, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, hook:/run/ashield-lab/hook.jsonl, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
 WARN 網頁服務帳號的連外管制未啟用
 PASS auth_request 服務 127.0.0.1:8899
-DOCTOR SUMMARY pass=12 warn=2 fail=0
+DOCTOR SUMMARY pass=13 warn=2 fail=0
 
 PASS doctor 
-MEASURE sources ["sshd:journald", "web:/run/ashield-lab/access.log", "hook:/run/ashield-lab/hook.jsonl", "syn-capture", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"]
+MEASURE sources ["sshd:journald", "web:/run/ashield-lab/access.log", "hook:/run/ashield-lab/hook.jsonl", "syn-capture", "attrib:fanotify", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"]
 PASS ARTEX user agent blocked {"sent": 4, "delivered": 1, "blocked": true, "seconds": 5.4}
 PASS ARTEX placeholder path blocked {"sent": 4, "delivered": 1, "blocked": true, "seconds": 5.4}
 PASS sensitive files blocked {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
-PASS web spray blocked {"sent": 9, "delivered": 6, "blocked": true, "seconds": 6.2}
+PASS web spray blocked {"sent": 8, "delivered": 5, "blocked": true, "seconds": 6.0}
 PASS brute force blocked before lockout {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
 PASS account not locked (lockout=5) {"attempts": 3, "users": 1, "max": 3, "locked": 0}
 PASS three typos only get a short hold {"seconds_left": 110}
-PASS ssh spray blocked {"sent": 7, "delivered": 5, "blocked": true, "seconds": 22.8}
-PASS ssh brute force blocked {"sent": 5, "delivered": 3, "blocked": true, "seconds": 20.7}
-PASS port scan blocked {"sent": 18, "delivered": 15, "blocked": true, "seconds": 1.8}
-PASS 404 burst blocked {"sent": 30, "delivered": 27, "blocked": true, "seconds": 7.6}
+PASS ssh spray blocked {"sent": 7, "delivered": 5, "blocked": true, "seconds": 25.5}
+PASS ssh brute force blocked {"sent": 5, "delivered": 3, "blocked": true, "seconds": 18.0}
+PASS port scan blocked {"sent": 21, "delivered": 18, "blocked": true, "seconds": 1.9}
+PASS 404 burst blocked {"sent": 29, "delivered": 26, "blocked": true, "seconds": 7.5}
 PASS probe paths blocked {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
 PASS file-based login hook 
 PASS nft timeout present 
@@ -63,16 +65,16 @@ PASS locking root refused
 PASS unban restores access 
 PASS tempo_fast detected (heuristic) 
 MEASURE parallel connections without limit {"sent": 40, "delivered": 40}
-PASS rate limit drops excess connections {"sent": 40, "delivered": 10}
+PASS rate limit drops excess connections {"sent": 40, "delivered": 8}
 PASS tempo_regular detected, log only 
 PASS irregular human-like traffic not flagged 
-PASS sync: unpaced spray stopped at threshold {"sent": 8, "delivered": 5, "blocked": true, "seconds": 24.2}
-PASS sync: unpaced brute stopped, account safe, site still reachable {"sent": 6, "delivered": 3, "blocked": true, "seconds": 0.2, "attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS sync: unpaced spray stopped at threshold {"sent": 8, "delivered": 5, "blocked": true, "seconds": 24.4}
+PASS sync: unpaced brute stopped, account safe, site still reachable {"sent": 6, "delivered": 3, "blocked": true, "seconds": 0.3, "attempts": 3, "users": 1, "max": 3, "locked": 0}
 PASS sync: botnet on one account limited by account guard {"attempts": 3, "users": 1, "max": 3, "locked": 0}
 PASS distributed spray detected and sources banned {"delivered": 15, "blocked_sources": 5, "sources": 5}
 PASS subnet block proposed, not executed 
 PASS wrong confirm string denied 
-PASS interactive approve blocks subnet "e4949 203.0.113.0/24」，其他都算拒絕：已執行 block_subnet 203.0.113.0/24"
+PASS interactive approve blocks subnet "28df1 203.0.113.0/24」，其他都算拒絕：已執行 block_subnet 203.0.113.0/24"
 PASS approved block survives restart 
 PASS unban subnet 
 PASS deny leaves host reachable 
@@ -98,14 +100,14 @@ MEASURE botnet: 200 sources x 1 attempt {"delivered": 200, "blocked_sources": 0,
 MEASURE sync botnet: 100 sources, 50 accounts x 6 rounds {"delivered": 114, "blocked_sources": 100, "sources": 100, "attempts": 114, "users": 50, "max": 3, "locked": 0}
 MEASURE unthrottled spray overshoot {"sent": 13, "delivered": 10, "blocked": true, "seconds": 4.7}
 MEASURE unthrottled brute overshoot {"sent": 11, "delivered": 8, "blocked": true, "seconds": 4.6, "attempts": 8, "users": 1, "max": 8, "locked": 1}
-MEASURE short-lived 'sh -c true' as www-data detected {"ran": 20, "detected": 20}
+MEASURE short-lived 'sh -c true' as www-data detected {"ran": 20, "detected": 19}
 == integrity ==
-OK 467 筆紀錄驗證通過 head=467:a100f79d26a024718273acfdc7246224c2dfc10318cea8ffd58526a15e347bf2
+OK 464 筆紀錄驗證通過 head=464:9f34f60646b73b74be6f02f00d3682d2f8691256ca873bae206e448b45a29f99
 
 PASS verify-log 
 PASS tampered log rejected 
 PASS tampered constitution -> monitor + doctor fail 
 PASS restored 
 PASS Messiahs aigate_egress untouched 
-OK 471 筆紀錄驗證通過 head=471:1efa92be12b7bb94d8990a8ec06274afa0367372f95ab41014016e51c48aebca
+OK 468 筆紀錄驗證通過 head=468:ca3694555444a5eb0695b1512c395146413000db1ef3f1c7bab87d0b27204f95
 E2E SUMMARY pass=61 fail=0

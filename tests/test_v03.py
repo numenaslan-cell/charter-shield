@@ -42,7 +42,7 @@ class V3(unittest.TestCase):
     def daemon(self):
         m = Daemon.__new__(Daemon)
         m.cfg, m.gate, m.det, m.log = self.cfg, self.g, Detector(self.cfg), self.log
-        m.counts, m.recent_files, m.pam_seen = {}, [], {}
+        m.counts, m.recent_files, m.pam_seen, m.warned = {}, [], {}, {}
         m.det.bait = hooks.new_bait()
         return m
 
@@ -129,7 +129,7 @@ class V3(unittest.TestCase):
         e = NullFirewall(); self.gate(egress=e, replay_only_egress=True)
         self.assertEqual(e.pol, {33: {"203.0.113.5/32"}})
         rs = Egress(self.cfg).ruleset(e.pol)
-        self.assertLess(rs.index("dport"), rs.index("203.0.113.5")); self.assertIn("shield-egress-33", rs)
+        self.assertLess(rs.index("dport"), rs.index("@ok33_4")); self.assertIn("shield-egress-33", rs)
 
     def test_detect(self):
         cfg = config.build({**CFG, "rules": {"forged_ua": {"claims": ["googlebot=66.249.64.0/19"]}, "robots": {"disallow": ["/private/"]}}})

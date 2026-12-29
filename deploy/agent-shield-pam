@@ -1,7 +1,26 @@
 #!/usr/bin/python3 -IB
 """pam_exec 輔助程式。用法：agent-shield-pam check|fail|ok
-check 在驗證密碼之前詢問憲盾；fail / ok 同步回報結果。不讀取密碼。"""
-import json, os, socket, sys
+check 在驗證密碼之前詢問憲盾；fail / ok 同步回報結果。
+fail 若搭配 expose_authtok，只在記憶體中把密碼轉成 HMAC 指紋送出，不保存也不記錄明文。"""
+import hashlib, hmac, json, os, socket, sys
+
+KEY = "/var/lib/agent-shield/pwfp.key"
+
+
+def fingerprint(user):
+    try:
+        st = os.stat(KEY)
+        if st.st_uid != 0 or st.st_mode & 0o077:
+            return None
+        tok = os.read(0, 1024).split(b"\0")[0]
+        if not tok:
+            return None
+        with open(KEY, "rb") as f:
+            key = f.read()
+        return hmac.new(key, user.encode() + b"\0" + tok, hashlib.sha256).hexdigest()
+    except OSError:
+        return None
+
 
 SOCK = "/run/agent-shield/hook.sock"
 CONF = "/etc/agent-shield/config.json"
@@ -40,6 +59,8 @@ def main():
     if not ip:
         return 0
     msg = {"ip": ip, "user": user[:128], "service": "ssh", "op": "check" if what == "check" else "report", "success": what == "ok"}
+    if what == "fail" and "fp" in sys.argv[2:]:
+        msg["pwfp"] = fingerprint(user)
     try:
         r = ask(msg)
     except (OSError, ValueError):

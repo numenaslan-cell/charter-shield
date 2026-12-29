@@ -44,8 +44,16 @@ test_pam_fallback (test_v03.V3.test_pam_fallback) ... ok
 test_purge (test_v03.V3.test_purge) ... ok
 test_quarantine (test_v03.V3.test_quarantine) ... ok
 test_recidivism (test_v03.V3.test_recidivism) ... ok
+test_attrib (test_v04.V4.test_attrib) ... ok
+test_client (test_v04.V4.test_client) ... ok
+test_egress (test_v04.V4.test_egress) ... ok
+test_retention (test_v04.V4.test_retention) ... ok
+test_shared (test_v04.V4.test_shared) ... ok
+test_stale (test_v04.V4.test_stale) ... ok
+test_storm (test_v04.V4.test_storm) ... ok
+test_strict_and_budget (test_v04.V4.test_strict_and_budget) ... ok
 
 ----------------------------------------------------------------------
-Ran 46 tests in 3.433s
+Ran 54 tests in 4.260s
 
 OK

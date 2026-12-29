@@ -26,6 +26,33 @@ def creds(auth, key):
     return out[:2000]
 
 
+def cookie(h):
+    for part in h[:4000].split(";"):
+        k, _, v = part.strip().partition("=")
+        if k == "shield_dev":
+            return v[:256]
+    return ""
+
+
+def callback(url, key, payload):
+    """把撤銷通知送到本機應用程式，附 HMAC-SHA256 簽章。失敗重試三次。"""
+    import hashlib, hmac, json, time, urllib.request
+    body = json.dumps(payload).encode()
+    sig = hmac.new(key, body, hashlib.sha256).hexdigest()
+
+    def go():
+        for i in range(3):
+            try:
+                r = urllib.request.Request(url, body, {"Content-Type": "application/json", "X-Shield-Signature": sig})
+                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=5).close()
+                return
+            except OSError:
+                time.sleep(1 + i)
+        import sys
+        print(f"撤銷回呼失敗：{url}", file=sys.stderr)
+    threading.Thread(target=go, daemon=True).start()
+
+
 def serve(listen, ask, max_slow):
     host, port = listen.rsplit(":", 1)
     slow = threading.BoundedSemaphore(int(max_slow))
@@ -56,6 +83,7 @@ def serve(listen, ask, max_slow):
             q = {"ip": ip, "uri": self.headers.get("X-Original-URI", "/")[:2000], "ua": self.headers.get("User-Agent", "")[:500],
                  "area": parse_qs(u.query).get("area", [""])[0], "user": self.headers.get("X-Shield-User", "")[:128],
                  "authed": self.headers.get("X-Shield-Auth") == "1", "mfa": self.headers.get("X-Shield-MFA") == "1",
+                 "device": cookie(self.headers.get("Cookie", "")),
                  "cred": creds(self.headers.get("Authorization", "")[:1000], self.headers.get("X-Api-Key", "")[:500])}
             op = "trap" if u.path.startswith("/trap") else "auth" if u.path == "/auth" else None   # nginx 會把剩餘路徑接在後面
             if not op:

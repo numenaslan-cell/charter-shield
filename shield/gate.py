@@ -4,9 +4,14 @@ from collections import deque
 from . import lights as L6
 from .config import AUTO_ACTIONS, HIGH_RISK
 from .firewall import NullFirewall
+from .policy import Policy
 from .util import confirm_matches, in_nets, norm_ip, safe_display
 
 PROTECTED_PROCS = {"systemd", "init", "sshd", "sshd-session", "sshd-auth", "auditd", "dbus-daemon", "systemd-journal"}
+
+
+def is_domain(s):
+    return bool(re.fullmatch(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]", str(s).lower()))
 
 
 class Refused(Exception):
@@ -152,6 +157,9 @@ class Gate:
         self.revoked = []
         self.blocked_at = {}
         self.known_dirty = False
+        self.policy = Policy(self)
+        self.devices = {}        # dev hash -> user
+        self.basis = {}          # (src,item) -> basis
         self.recent = deque()
         self.on_forget = lambda ip: None
         self._replay()
@@ -162,10 +170,15 @@ class Gate:
         self.lights.apply(row)
         if e == "linked":
             self.links.setdefault(d["src"], {"accounts": set(), "files": set(), "procs": set()})[d["kind"]].add(d["item"])
+            self.basis[(d["src"], d["item"])] = d.get("basis", "inferred")
+        elif e == "forgotten":
+            self.links.pop(d["subject"], None)
         elif e == "executed" and d["action"].startswith("egress_") and d.get("mode") == "enforce":
             a, t = d["action"], d["target"]
             if a == "egress_on":
                 self.pol[t] = {"uid": d["uid"], "allow": set()}
+            elif a == "egress_enable":
+                self.pol[t] = {"uid": d["uid"], "allow": set(d.get("allow", []))}
             elif a == "egress_off":
                 self.pol.pop(t, None)
             else:
@@ -209,14 +222,14 @@ class Gate:
             self._apply(row)
         if self.only_egress:
             if self.pol:
-                self.egress.apply(self._polmap())
+                self.egress.apply(self._polmap(), **({"fresh": False} if hasattr(self.egress, "expand") else {}))
             return
         now = self.clock()
         for m, fn in ((self.bans, self.fw.ban), (self.slows, self.fw.slow)):
             for ip, until in list(m.items()):
                 if until - now < 1 or self._shielded(ip):
                     del m[ip]
-                else:
+                elif not (m is self.bans and self.cfg["shielding"]["shared"]["hook_only"]):
                     fn(ip, until - now)
         for net in list(self.perms):
             if self._overlaps(ipaddress.ip_network(net)):
@@ -281,6 +294,11 @@ class Gate:
                 return ip
             if action in ("egress_allow", "egress_deny"):
                 u, _, net = str(target).partition(",")
+                if u in self.pol and is_domain(net):
+                    net = net.lower()
+                    if (net in self.pol[u]["allow"]) == (action == "egress_allow"):
+                        raise Refused("清單已是這個狀態")
+                    return f"{u},{net}"
                 net = ipaddress.ip_network(net, strict=True)
                 if u not in self.pol:
                     raise Refused("該帳號尚未啟用連外管制")
@@ -289,8 +307,8 @@ class Gate:
                 if (str(net) in self.pol[u]["allow"]) == (action == "egress_allow"):
                     raise Refused("清單已是這個狀態")
                 return f"{u},{net}"
-            if action in ("egress_on", "egress_off"):
-                if (target in self.pol) == (action == "egress_on"):
+            if action in ("egress_on", "egress_off", "egress_enable"):
+                if (target in self.pol) == (action != "egress_off"):
                     raise Refused("連外管制已是這個狀態")
                 self.check("cut_egress", target)
                 return target
@@ -321,18 +339,34 @@ class Gate:
         if self.lc["enabled"]:
             for d in dets:
                 if d["rule"] == "success_after_attack" and d["evidence"].get("user") and not self._shielded(d["src"]):
-                    self.link(d["src"], "accounts", d["evidence"]["user"])
+                    self.link(d["src"], "accounts", d["evidence"]["user"], "recorded:login")
                 u = d["evidence"].get("user")
                 bit = {"account_guard": 3, "success_after_attack": 6}.get(d["rule"])
                 if d["rule"] == "lockout_guard" and d["action"] == "temp_ban":
                     bit = 5
                 if bit and u:
-                    self._w("violation", subject="acct:" + u, bit=bit, rule=d["rule"], ref=refs[id(d)], reason=d["reason"][:200])
+                    self._w("violation", subject="acct:" + u, bit=bit, rule=d["rule"], ref=refs[id(d)], reason=d["reason"][:200], at=self.clock())
 
-    def link(self, src, kind, item):
+    def link(self, src, kind, item, basis="inferred"):
         cur = self.links.get(src, {}).get(kind, set())
-        if item not in cur and len(cur) < 50:
-            self._w("linked", src=src, kind=kind, item=item)
+        if (item not in cur and len(cur) < 50) or (item in cur and basis.startswith("recorded") and not self.basis.get((src, item), "").startswith("recorded")):
+            self._w("linked", src=src, kind=kind, item=item, basis=basis)
+
+    def purge_evidence(self, s):
+        ln = self.links.get(s, {})
+        ev = {k: sorted(ln.get(k, ())) for k in ("accounts", "files", "procs")}
+        ev["basis"] = {i: self.basis.get((s, i), "inferred") for k in ("files", "procs") for i in ev[k]}
+        return ev
+
+    def retention(self):
+        """選用的保存期限（預設關閉）：整個來源閒置超過期限就捨棄其紀錄。"""
+        r = self.lc["retention"]
+        if not r["enabled"]:
+            return
+        now = self.clock()
+        for s, h in list(self.lights.h.items()):
+            if h and h[-1].get("at") is not None and now - h[-1]["at"] > r["days"] * 86400 and self.lights.active(s):
+                self._w("forgotten", subject=s, days=r["days"], dropped=len(self.lights.active(s)))
 
     def violate(self, s, d, ref):
         if self._shielded(s):
@@ -341,7 +375,7 @@ class Gate:
             return
         was_rec, before = self.lights.recidivist(s), self.lights.value(s)
         bit = L6.RULE_BITS[d["rule"]]
-        row = self._w("violation", subject=s, bit=bit, rule=d["rule"], ref=ref, reason=d["reason"][:200], v=L6.clear(before, bit))
+        row = self._w("violation", subject=s, bit=bit, rule=d["rule"], ref=ref, reason=d["reason"][:200], v=L6.clear(before, bit), at=self.clock())
         v = self.lights.value(s)
         if d.get("confirmed"):
             self.request("perm_ban", s, "使用誘餌憑證，確認為攻擊者", row["n"])
@@ -349,8 +383,7 @@ class Gate:
             self._w("recidivist", subject=s, counts={str(k): n for k, n in self.lights.counts(s).items() if n})
             self.request("perm_ban", s, "附則累犯：同一位達 3 次或合計達 5 次", row["n"])
         if v == 0 and before != 0:
-            ln = self.links.get(s, {})
-            ev = {k: sorted(ln.get(k, ())) for k in ("accounts", "files", "procs")}
+            ev = self.purge_evidence(s)
             self.request("purge", s, "V=0（坤）：就地清理本機上與該來源有關的工作階段、檔案與程序", row["n"], evidence=ev)
 
     def waive(self, s, which, reason, by="root"):
@@ -370,15 +403,29 @@ class Gate:
         self._w("waive", subject=s, refs=refs, reason=safe_display(reason, 200), by=by)
         return {"ok": True, "msg": f"已豁免 {len(refs)} 筆，V={self.lights.value(s)}（既有封鎖請另用 unban 解除）"}
 
-    def access(self, ip, area, authed=False, mfa=False):
+    def device_ok(self, device, user=None):
+        """曾成功登入、且自身沒有違規的裝置。"""
+        if not self.cfg["shielding"]["shared"]["device_exempt"] or len(device) < 16:
+            return False
+        k = self._dev(device)
+        u = self.devices.get(k)
+        return u is not None and (user is None or u == user) and not self.lights.active(k)
+
+    def access(self, ip, area, authed=False, mfa=False, device=""):
         """回傳 (放行, 原因)。"""
         if self.mode != "enforce" or self._shielded(ip):
             return True, ""
-        if self.bans.get(ip, 0) > self.clock():
+        if len(device) >= 16 and self.lc["enabled"] and self.lc["enforce_masks"]:
+            why = self.lights.closed(self._dev(device), area)
+            if why:
+                return False, why
+        if self.device_ok(device):
+            ip = None        # 已驗證的裝置不承擔同一 IP 上其他人的紀錄
+        if ip and self.bans.get(ip, 0) > self.clock():
             return False, "banned"
-        if self.perms and any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in self.perms):
+        if ip and self.perms and any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in self.perms):
             return False, "banned"
-        if self.lc["enabled"] and self.lc["enforce_masks"]:
+        if ip and self.lc["enabled"] and self.lc["enforce_masks"]:
             why = self.lights.closed(ip, area)
             if why:
                 return False, why
@@ -410,13 +457,13 @@ class Gate:
         self.guard_last[user] = 0
         return True
 
-    def login_check(self, ip, user, device=""):
+    def login_check(self, ip, user, device="", svc=""):
         """同步掛勾：應用程式驗證密碼之前先問。回傳 (是否放行, 原因)。"""
         user = user[:128]
         if self.mode != "enforce" or self._shielded(ip):
             return True, ""
         now = self.clock()
-        ok, why = self.access(ip, "login")
+        ok, why = self.access(ip, "login", device=device)
         if not ok:
             return False, why
         if self.holds.get(ip, 0) > now:
@@ -424,11 +471,17 @@ class Gate:
         fl = [t for t in self.inflight.get(ip, []) if t > now - 10]
         if len(fl) >= self.r["max_inflight_per_source"]:
             return False, "too_many_parallel"
-        if self.guards.get(user, 0) > now and not self.is_known(ip, user, device):
+        if not self.is_known(ip, user, device):
+            guarded = self.guards.get(user, 0) > now
             used = self.guard_last.get(user, 0)
-            if used >= self.r["guard_max_attempts"]:
+            if guarded and used >= self.r["guard_max_attempts"]:
                 return False, "account_guard"
-            self.guard_last[user] = used + 1; self.known_dirty = True
+            if svc:
+                why = self.policy.check(ip, user, svc)
+                if why:
+                    return False, why
+            if guarded:
+                self.guard_last[user] = used + 1; self.known_dirty = True
         fl.append(now); self.inflight[ip] = fl
         return True, ""
 
@@ -448,6 +501,10 @@ class Gate:
             if not fl:
                 del self.inflight[ip]
         if ok and not flagged:
+            if len(device) >= 16:
+                if len(self.devices) > 100000:
+                    self.devices.clear()
+                self.devices[self._dev(device)] = user; self.known_dirty = True
             if len(self.known) > 100000:
                 self.known.clear()
             s = self.known.setdefault(user, [])
@@ -493,12 +550,14 @@ class Gate:
             secs = L6.penalty(prior, secs, max(secs, self.lc["max_ban_seconds"]))
         self.blocked_at[ip] = now
         # 偵測紀錄已先寫入，這裡直接執行以縮短封鎖延遲
+        hook_only = action == "temp_ban" and self.cfg["shielding"]["shared"]["hook_only"]
         try:
-            (self.fw.ban if action == "temp_ban" else self.fw.slow)(ip, secs)
+            if not hook_only:
+                (self.fw.ban if action == "temp_ban" else self.fw.slow)(ip, secs)
         except Exception as e:
             self._w("failed", action=action, target=ip, ref=ref, error=str(e)[:300])
             return False
-        self._w("executed", action=action, target=ip, ref=ref, mode=self.mode, by="auto", at=now, until=now + secs, seconds=secs)
+        self._w("executed", action=action, target=ip, ref=ref, mode=self.mode, by="auto", at=now, until=now + secs, seconds=secs, **({"hook_only": True} if hook_only else {}))
         if action == "temp_ban":
             h = [t for t in self.history.get(ip, []) if t >= now - self.r["repeat_window_seconds"]]
             if len(h) >= self.r["repeat_bans_for_perm"]:
@@ -534,6 +593,7 @@ class Gate:
             if p["expires"] <= now:
                 self._w("expired", id=rid, action=p["action"], target=p["target"])
         self.inflight = {k: v for k, v in self.inflight.items() if v and v[-1] > now - 10}
+        self.policy.fly = {k: v for k, v in self.policy.fly.items() if v and v[-1] > now - 10}
         for m in (self.bans, self.slows, self.holds, self.guards):
             for ip in [i for i, u in m.items() if u <= now]:
                 del m[ip]
@@ -566,6 +626,9 @@ class Gate:
                 pol = {u: {"uid": p["uid"], "allow": set(p["allow"])} for u, p in self.pol.items()}
                 if a == "egress_on":
                     extra["uid"] = self.host.uid(t); pol[t] = {"uid": extra["uid"], "allow": set()}
+                elif a == "egress_enable":
+                    allow = sorted({str(ipaddress.ip_network(x)) for x in (p.get("evidence") or {}).get("allow", [])})
+                    extra.update(uid=self.host.uid(t), allow=allow); pol[t] = {"uid": extra["uid"], "allow": set(allow)}
                 elif a == "egress_off":
                     del pol[t]
                 else:
@@ -600,6 +663,8 @@ class Gate:
                 pid, start = map(int, t.split("@")); self.host.kill(pid, start); res["killed"].append(t)
             except Exception as e:
                 res["skipped"].append(f"{t}: {e}")
+        for k in [k for k, u in self.devices.items() if u in res["accounts"]]:
+            del self.devices[k]; self.known_dirty = True
         for u in res["accounts"]:
             if u in self.known:
                 self.known[u] = [k for k in self.known[u] if k != ip]; self.known_dirty = True
@@ -608,6 +673,10 @@ class Gate:
     def release(self, target, by="root"):
         """解除處置。恢復原狀屬低風險，管理者可直接做，但仍記錄。"""
         done = []
+        extra = self.policy.forget(target)
+        if extra and not any(target in m for m in (self.guards, self.holds, self.bans, self.slows, self.locks, self.cuts)):
+            self._w("released", target=target, what=extra, mode=self.mode, by=by)
+            return {"ok": True, "msg": f"已解除 {target}（{', '.join(extra)}）"}
         if target in self.guards and target not in self.locks:
             done.append("guard_account"); key = target
         elif target in self.holds:

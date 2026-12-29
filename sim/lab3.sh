@@ -15,6 +15,7 @@ up)
   for pair in base:2223 pam:2224; do n=${pair%:*}; p=${pair#*:}
     sed -e "s/:2222/:$p/" -e "s#sshd.pid#sshd-$n.pid#" -e '/AllowUsers/d' $L/sshd.conf > $L/sshd-$n.conf
     printf 'PAMServiceName ashield-%s\nMaxStartups 100\nMatch User labshell\n  ForceCommand sleep 300\n' $n >> $L/sshd-$n.conf
+    [ -f $L/sshd-extra.conf ] && cat $L/sshd-extra.conf >> $L/sshd-$n.conf
     /usr/sbin/sshd -f $L/sshd-$n.conf
   done
   for m in open closed; do
@@ -32,6 +33,7 @@ http {
   server { listen 192.0.2.1:8090; include $L/shield-open.conf;
     location / { auth_request /_shield_auth; proxy_pass http://192.0.2.1:8080/app/; }
     location /admin/ { auth_request /_shield_admin; proxy_pass http://192.0.2.1:8080/app/; } }
+  server { listen 192.0.2.1:8092; access_log off; location / { proxy_pass http://127.0.0.1:8083; proxy_set_header X-Real-IP \$remote_addr; } }
   server { listen 192.0.2.1:8091; include $L/shield-closed.conf;
     location / { auth_request /_shield_auth; proxy_pass http://192.0.2.1:8080/app/; } }
 }

@@ -38,6 +38,7 @@ class Nft:
             L.append(f" set ban{v} {{ type {t}; flags timeout; }}")
             L.append(f" set slow{v} {{ type {t}; flags timeout; }}")
             L.append(f" set meter{v} {{ type {t}; flags dynamic,timeout; timeout 60s; size 65535; }}")
+            L.append(f" set sshm{v} {{ type {t}; flags dynamic,timeout; timeout 300s; size 65535; }}")
             L.append(f" set perm{v} {{ type {t}; flags interval; }}")
             L.append(f" set seen{v} {{ type {t} . inet_service . uid; flags dynamic,timeout; timeout 120s; size 4096; }}")
         L.append(" set cut { type uid; }")
@@ -49,6 +50,10 @@ class Nft:
                 L.append(f"  {f} saddr @perm{v} counter drop")
                 L.append(f"  {f} saddr @ban{v} counter drop")
                 L.append(f"  {f} saddr @slow{v} ct state new update @meter{v} {{ {f} saddr limit rate over {int(r['rate_limit_per_second'])}/second burst {int(r['rate_limit_burst'])} packets }} counter drop")
+                sm = self.cfg["shielding"]["ssh_meter"]
+                if sm["enabled"] and sm["ports"]:
+                    ports = ", ".join(str(int(p)) for p in sm["ports"])
+                    L.append(f"  tcp dport {{ {ports} }} ct state new update @sshm{v} {{ {f} saddr limit rate over {int(sm['per_minute'])}/minute burst {int(sm['burst'])} packets }} counter drop")
         L.append(" }")
         L.append(" chain output { type filter hook output priority -5; policy accept;")
         L.append('  oif "lo" accept')
@@ -117,30 +122,103 @@ class Nft:
 EGRESS = "agent_shield_egress"
 
 
+SIDE_DOORS = [   # 會代查名稱或代為連外的本機服務（清單取自 Messiahs gate/egress.sh）
+    ("systemd-resolved", "/run/systemd/resolve/io.systemd.*"), ("systemd-machined", "/run/systemd/machine/io.systemd.*"),
+    ("nscd", "/run/nscd/socket"), ("unscd", "/run/nscd/socket"), ("avahi-daemon", "/run/avahi-daemon/socket"),
+    ("sssd", "/var/lib/sss/pipes/nss"), ("sssd-nss", "/var/lib/sss/pipes/nss"),
+    ("unbound", "/run/unbound.ctl"), ("unbound", "/run/unbound/*.ctl"),
+    ("winbind", "/run/samba/winbindd/pipe"), ("winbind", "/run/winbindd/pipe"),
+    ("connman", "/run/connman/*"), ("iwd", "/run/iwd/*"),
+    ("systemd-networkd", "/run/systemd/netif/io.systemd.*"), ("systemd-hostnamed", "/run/systemd/io.systemd.Hostname"),
+    ("snapd", "/run/snapd*.socket"), ("cups", "/run/cups/cups.sock"),
+    ("postfix", "/var/spool/postfix/public/*"), ("postfix@-", "/var/spool/postfix/public/*"),
+    ("tor", "/run/tor/*"), ("tor@default", "/run/tor/*"), ("cloud-init-main", "/run/cloud-init/share/*"),
+    ("", "/run/ssh-unix-local/socket"), ("", "/run/dnsmasq/*.sock"), ("", "/run/dnsmasq/*.ctl"),
+    ("", "/run/systemd/resolve/*.sock"), ("", "/run/privoxy/*.sock"), ("", "/run/squid/*.sock"),
+]
+
+
+def resolve(name):
+    import socket
+    try:
+        return sorted({str(ipaddress.ip_address(x[4][0].split("%")[0])) for x in socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)})
+    except (OSError, ValueError):
+        return []
+
+
 class Egress:
     """網頁服務帳號預設禁止連外（改寫自 Messiahs gate/egress.sh）。獨立規則表，daemon 停止後仍有效。"""
-    def __init__(self, cfg):
-        self.c = cfg["egress"]
-
-    def ruleset(self, pol):
-        L = [f"table inet {EGRESS}", f"delete table inet {EGRESS}", f"table inet {EGRESS} {{",
-             " chain out { type filter hook output priority -4; policy accept;"]
-        for uid, allow in sorted(pol.items()):
-            m = f"  meta skuid {int(uid)} ct direction original"
-            if self.c["block_dns"]:
-                L.append(f"  meta skuid {int(uid)} meta l4proto {{ tcp, udp }} th dport {{ 53, 137, 853, 953, 5353, 5355 }} reject")
-                L.append(f"  meta skuid {int(uid)} ip daddr {{ 127.0.0.53, 127.0.0.54 }} reject")
-            if self.c["allow_loopback"]:
-                L.append(f'  meta skuid {int(uid)} oif "lo" accept')
-            for a in sorted(allow):
-                L.append(f"{m} {'ip6' if ':' in a else 'ip'} daddr {_net(a)} accept")
-            L.append(f'{m} counter reject comment "shield-egress-{int(uid)}"')
-        return "\n".join(L + [" }", "}"]) + "\n"
-
-    # systemd-resolved 會用自己的帳號代查名稱，nft 擋不到，另以 ACL 與 D-Bus 政策限制
-    SOCKS = "/run/systemd/resolve/io.systemd.*"
     DROPIN = "/etc/systemd/system/systemd-resolved.service.d/agent-shield-egress.conf"
     DBUS = "/etc/dbus-1/system.d/agent-shield-egress.conf"
+    CACHE = "/var/lib/agent-shield/egress-dns.json"
+
+    def __init__(self, cfg):
+        self.c = cfg["egress"]
+        self.doors = SIDE_DOORS + [("", p) for p in self.c["extra_block_sockets"]]
+
+    def socks(self):
+        import glob, os, stat
+        out = []
+        for _, pat in self.doors:
+            for s in glob.glob(pat):
+                try:
+                    if stat.S_ISSOCK(os.stat(s).st_mode) and s not in out:
+                        out.append(s)
+                except OSError:
+                    pass
+        return out
+
+    def expand(self, pol, fresh=True):
+        """把網域展開成位址。解析失敗時沿用上次結果。"""
+        import os
+        try:
+            with open(self.CACHE) as f:
+                cache = json.load(f)
+        except (OSError, ValueError):
+            cache = {}
+        out, used = {}, {}
+        for uid, allow in pol.items():
+            nets = set()
+            for a in allow:
+                try:
+                    nets.add(_net(a)); continue
+                except ValueError:
+                    pass
+                got = (resolve(a) if fresh or a not in cache else []) or cache.get(a, [])
+                used[a] = got
+                nets |= {_net(x) for x in got}
+            out[uid] = nets
+        if used != cache:
+            try:
+                with open(self.CACHE + ".tmp", "w") as f:
+                    json.dump(used, f)
+                os.replace(self.CACHE + ".tmp", self.CACHE)
+            except OSError:
+                pass
+        return out
+
+    def ruleset(self, pol):
+        L = [f"table inet {EGRESS}", f"delete table inet {EGRESS}", f"table inet {EGRESS} {{"]
+        for uid, allow in sorted(pol.items()):
+            for v, t in (("4", "ipv4_addr"), ("6", "ipv6_addr")):
+                el = sorted(a for a in allow if _v(a) == v)
+                L.append(f" set ok{int(uid)}_{v} {{ type {t}; flags interval; auto-merge;" + (f" elements = {{ {', '.join(el)} }};" if el else "") + " }")
+        L.append(" chain out { type filter hook output priority -4; policy accept;")
+        local = ", ".join(str(int(p)) for p in self.c["local_block_ports"])
+        for uid in sorted(pol):
+            uid = int(uid)
+            m = f"  meta skuid {uid} ct direction original"
+            if self.c["block_dns"]:
+                L.append(f"  meta skuid {uid} meta l4proto {{ tcp, udp }} th dport {{ 53, 137, 853, 953, 5353, 5355 }} reject")
+                L.append(f"  meta skuid {uid} ip daddr {{ 127.0.0.53, 127.0.0.54 }} reject")
+            if local:
+                L.append(f'{m} oif "lo" tcp dport {{ {local} }} counter reject')
+            if self.c["allow_loopback"]:
+                L.append(f'  meta skuid {uid} oif "lo" accept')
+            L.append(f"{m} ip daddr @ok{uid}_4 accept")
+            L.append(f"{m} ip6 daddr @ok{uid}_6 accept")
+            L.append(f'{m} counter reject comment "shield-egress-{uid}"')
+        return "\n".join(L + [" }", "}"]) + "\n"
 
     def _sh(self, *c):
         return subprocess.run(c, capture_output=True, text=True, timeout=30)
@@ -149,43 +227,54 @@ class Egress:
         import glob, os, re
         old = set()
         if os.path.exists(self.DROPIN):
-            old = set(re.findall(r"u:(\d+):", open(self.DROPIN).read()))
+            with open(self.DROPIN) as f:
+                old = set(re.findall(r"u:(\d+):", f.read()))
         new = {str(int(u)) for u in uids} if self.c["block_dns"] else set()
-        socks = glob.glob(self.SOCKS)
+        socks = self.socks()
         if new and socks and self._sh("sh", "-c", "command -v setfacl").returncode:
-            raise RuntimeError("需要 setfacl 才能擋住 systemd-resolved 代查（或把 egress.block_dns 設為 false）")
+            raise RuntimeError("需要 setfacl 才能擋住本機代查服務（或把 egress.block_dns 設為 false）")
         for s in socks:
             for u in old - new:
                 self._sh("setfacl", "-x", f"u:{u}", s)
             for u in new:
                 if self._sh("setfacl", "-m", f"u:{u}:---", s).returncode:
                     raise RuntimeError("setfacl 失敗：" + s)
-        if old == new and (not new or os.path.exists(self.DBUS)):
-            return
+        files = {}
         if new:
             spec = ",".join(f"u:{u}:---" for u in sorted(new))
-            os.makedirs(os.path.dirname(self.DROPIN), exist_ok=True)
-            files = {self.DROPIN: f"[Service]\nExecStartPost=+/bin/sh -c 'for s in {self.SOCKS}; do [ -S \"$s\" ] && setfacl -m {spec} \"$s\"; done; true'\n",
-                     self.DBUS: '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n<busconfig>\n'
-                     + "".join(f'<policy user="{u}"><deny send_destination="org.freedesktop.resolve1"/></policy>\n' for u in sorted(new)) + "</busconfig>\n"}
-            for f, t in files.items():
-                with open(f, "w") as fh:
-                    fh.write(t)
-                os.chmod(f, 0o644)
-        else:
-            for f in (self.DROPIN, self.DBUS):
-                if os.path.exists(f):
-                    os.unlink(f)
-        self._sh("systemctl", "daemon-reload")
-        self._sh("systemctl", "reload", "dbus")
+            units = {"systemd-resolved": []}
+            for unit, pat in self.doors:
+                if unit:
+                    units.setdefault(unit, []).append(pat)
+            for unit, pats in units.items():
+                files[f"/etc/systemd/system/{unit}.service.d/agent-shield-egress.conf"] = (
+                    f"[Service]\n# {spec}\nExecStartPost=+/bin/sh -c 'for s in {' '.join(pats)}; do [ -S \"$s\" ] && setfacl -m {spec} \"$s\"; done; true'\n")
+            files[self.DBUS] = ('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n<busconfig>\n'
+                                + "".join(f'<policy user="{u}"><deny send_type="method_call"/><deny send_type="signal"/><deny own="*"/></policy>\n' for u in sorted(new)) + "</busconfig>\n")
+        changed = False
+        for f in glob.glob("/etc/systemd/system/*.service.d/agent-shield-egress.conf") + [self.DBUS]:
+            if f not in files and os.path.exists(f):
+                os.unlink(f); changed = True
+        for f, t in files.items():
+            if os.path.exists(f):
+                with open(f) as fh:
+                    if fh.read() == t:
+                        continue
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, "w") as fh:
+                fh.write(t)
+            os.chmod(f, 0o644); changed = True
+        if changed:
+            self._sh("systemctl", "daemon-reload")
+            self._sh("systemctl", "reload", "dbus")
 
-    def apply(self, pol):
+    def apply(self, pol, fresh=True):
         self.resolver(pol.keys())
         if not pol:
             if self.exists():
                 Nft.run(self, f"delete table inet {EGRESS}\n")
             return
-        Nft.run(self, self.ruleset(pol))
+        Nft.run(self, self.ruleset(self.expand(pol, fresh)))
 
     def exists(self):
         return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True).returncode == 0

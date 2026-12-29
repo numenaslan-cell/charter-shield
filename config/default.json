@@ -383,7 +383,12 @@
     "enabled": true,
     "enforce_masks": true,
     "max_ban_seconds": 86400,
-    "link_window_seconds": 600
+    "link_window_seconds": 600,
+    "retention": {
+      "enabled": false,
+      "days": 90
+    },
+    "attribution": true
   },
   "hooks": {
     "fail_mode": "open",
@@ -394,7 +399,8 @@
     "login_prefixes": [
       "/login"
     ],
-    "require_mfa_for_admin": false
+    "require_mfa_for_admin": false,
+    "callbacks": []
   },
   "deception": {
     "enabled": true,
@@ -413,6 +419,62 @@
   },
   "egress": {
     "block_dns": true,
-    "allow_loopback": true
+    "allow_loopback": true,
+    "learn": true,
+    "auto_propose": true,
+    "refresh_seconds": 300,
+    "local_block_ports": [
+      "25",
+      "465",
+      "587",
+      "1080",
+      "3128",
+      "8118",
+      "8123",
+      "8888",
+      "9050",
+      "9150"
+    ],
+    "extra_block_sockets": []
+  },
+  "shielding": {
+    "storm": {
+      "enabled": true,
+      "services": [
+        "ssh"
+      ],
+      "window": 300,
+      "min_sources": 5,
+      "min_users": 3,
+      "seconds": 900,
+      "max_inflight": 5
+    },
+    "budget": {
+      "enabled": true,
+      "window": 86400,
+      "max_failures": 8
+    },
+    "ssh_strict": {
+      "enabled": true,
+      "window": 900,
+      "max_failures": 2,
+      "hold_seconds": 900
+    },
+    "ssh_meter": {
+      "enabled": true,
+      "ports": [
+        "22"
+      ],
+      "per_minute": 6,
+      "burst": 6
+    },
+    "stale": {
+      "enabled": true,
+      "ttl_seconds": 86400
+    },
+    "shared": {
+      "device_exempt": true,
+      "hook_only": false
+    }
   }
 }

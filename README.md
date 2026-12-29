@@ -1,4 +1,4 @@
-# 憲盾 Charter Shield v0.3.0 原型
+# 憲盾 Charter Shield v0.4.0 原型
 
 （程式與資料夾名稱暫用 Agent Shield）
 
@@ -23,6 +23,9 @@ TCP SYN 擷取 ────────────┤                       └
 |---|---|
 | CONSTITUTION.md | 守門規約與程式雜湊表 |
 | APPENDIX-6BIT.md | 六位元附則（改寫自 Messiahs 附則，© 2026 陳嗣傑） |
+| shield/policy.py | 分散式攻擊模式、失敗預算、舊密碼辨識 |
+| shield/attrib.py | fanotify 與程序譜系歸屬 |
+| examples/ | Python、Node、PHP 登入中介層範例 |
 | shield/lights.py | 燈號、遮罩、累犯、加倍 |
 | shield/hooks.py | auth_request 服務與誘餌內容 |
 | deploy/ | PAM 輔助程式、nginx 片段、systemd 單元 |
@@ -63,7 +66,8 @@ agent-shield lights <IP|acct:帳號> [--json]
 agent-shield waive <IP|acct:帳號> <all|bit1..bit6|紀錄編號> --reason "理由"
 agent-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egress|purge> <目標>
 agent-shield request <egress_on|egress_off> <帳號>
-agent-shield request <egress_allow|egress_deny> <帳號>,<IP或網段>
+agent-shield request <egress_allow|egress_deny> <帳號>,<IP、網段或網域>
+agent-shield egress-learn [帳號]      # 查看學到的目的地；指定帳號則提出啟用審批
 agent-shield report-login <ip> <user> <ok|fail> [--service web]
 ```
 
@@ -145,7 +149,7 @@ agent-shield approve <id>
 agent-shield request egress_allow www-data,203.0.113.10
 ```
 
-啟用後該帳號只能連往清單內的位址與本機回送位址，回應外部連入不受影響。DNS 一律擋下，有 systemd-resolved 時需要 `acl` 套件。政策存在 HMAC 紀錄裡，daemon 停止後仍有效，開機時由 agent-shield-egress.service 還原。允許清單只接受 IP 或網段。
+啟用後該帳號只能連往清單內的位址與本機回送位址，回應外部連入不受影響。DNS 一律擋下，有 systemd-resolved 時需要 `acl` 套件。政策存在 HMAC 紀錄裡，daemon 停止後仍有效，開機時由 agent-shield-egress.service 還原。允許清單接受 IP、網段或網域。
 
 ## 誘餌
 
@@ -154,16 +158,50 @@ agent-shield request egress_allow www-data,203.0.113.10
 - 誘餌憑證在 `deception.bait_path`，每台主機隨機產生。讀取誘餌檔只熄位4、不立即在防火牆封鎖，讓對方有機會拿來使用。
 - 慢速回應 `deception.tarpit`（預設關）：亮燈數 ≤4 的來源，auth_request 延遲 3 秒，同時最多 20 個。
 
+## 0.4 新增機制
+
+設定都在 `shielding`。
+
+- **分散式攻擊模式**（storm，預設只用於 SSH）：300 秒內 ≥5 個陌生來源對 ≥3 個帳號失敗，就暫停陌生來源的密碼登入 900 秒。已知來源、已驗證裝置與金鑰登入照常。陌生來源同時進行中的驗證最多 5 個。`unban ssh` 可提前解除。代價是攻擊者能讓從新地點用密碼登入的人暫時進不來。
+- **帳號預算**（budget）：同一帳號 24 小時內來自陌生來源的失敗累計 8 次後，拒絕陌生來源。
+- **SSH 嚴格模式**（ssh_strict）：陌生來源 900 秒內只能失敗 2 次，且一次只處理一個驗證。
+- **SSH 連線限速**（ssh_meter）：nft 對每個來源的新 SSH 連線限每分鐘 6 條（突發 6）。金鑰連線也受限，自動化部署請調高或加入白名單。埠不是 22 時要改 `ports`。
+- **建議設定**：`deploy/sshd-keys-only.conf`（只用金鑰）或 `deploy/sshd-mfa.conf`（金鑰加密碼）。
+
+### 舊密碼用戶端與密碼指紋
+PAM 的失敗分支以 `expose_authtok` 取得密碼，在輔助程式內立刻算 HMAC-SHA256，只把指紋交給 daemon。同一來源對同一帳號連續送出相同的錯誤密碼，第二次起視為舊密碼用戶端：每小時最多警示一次，不計次、不熄燈、不封鎖。
+- 金鑰 `/var/lib/agent-shield/pwfp.key` 為 root 0600，權限不對就不計算。
+- 指紋只在 daemon 記憶體，TTL 24 小時，重啟即消失，不寫入紀錄或磁碟。應用程式用自己的金鑰算指紋，只傳 `pwfp`。
+- 風險：能同時取得金鑰與 daemon 記憶體的人（root）可離線比對弱密碼。不想讓輔助程式接觸密碼，就把片段中的 `expose_authtok` 與 `fp` 拿掉。
+- 在嚴格模式下，SSH 陌生來源若在兩次失敗內用了不同密碼仍會被暫停。
+
+### 共用 IP
+應用程式在登入成功時發 `shield_dev` cookie，並透過 report 登記。已登記且自身無違規的裝置不受該 IP 的遮罩與封鎖影響；它自己違規就記在裝置上。預設防火牆封鎖仍會擋整個 IP；若所有對外服務都經過掛勾，可開 `shared.hook_only`。MFA 本身不足以豁免，因為攻擊者也可能有自己的帳號，所以以裝置為準。
+
+### 保存期限（待決定）
+`lights.retention` 預設關閉。啟用後，閒置超過 `days` 天的來源紀錄會被捨棄，效果等同燈號恢復。
+
+### 連外學習與網域
+憲盾會記錄網頁帳號連過的目的地。從監看模式切到 enforce 後，自動提出一筆 `egress_enable` 審批；批准後才啟用。網域項目每 300 秒重新解析，失敗時沿用舊值。本機常見代理與郵件埠、代查服務的 socket 與系統 D-Bus 一併擋下；網頁程式若需要 D-Bus 或本機寄信會受影響。
+
+### 歸屬
+fanotify 記錄寫入網站檔案的 pid、uid 與譜系。譜系能追到某條 SSH 連線時標為 `recorded`；經反向代理的網頁請求無法直接對應，仍標為 `inferred` 並附上記錄到的寫入者。寫入後立刻結束的短命程序可能來不及記錄。
+
+### 應用程式整合
+範例在 `examples/`。`hooks.callbacks` 填本機網址，清理獲准時會 POST 撤銷事件，標頭 `X-Shield-Signature` 是以 `/var/lib/agent-shield/callback.key` 計算的 HMAC-SHA256。請把該金鑰安全地交給應用程式。
+
 ## 測試
 
 ```
 python3 -m unittest discover -s tests
 python3 tests/gaps.py
 python3 tests/gaps_sync.py
+python3 tests/gaps4.py
 # 只在拋棄式 VM 內，需要 nginx：
 ASHIELD_LAB=yes sudo -E python3 sim/e2e.py
 ASHIELD_LAB=yes sudo -E python3 sim/e2e_v03.py
 ASHIELD_LAB=yes sudo -E python3 sim/repro_drop.py   # 接在 e2e_v03 之後
+ASHIELD_LAB=yes sudo -E python3 sim/e2e_v04.py      # 重開機後加 --after-reboot
 ```
 
 改過程式後執行 `python3 tools/bind.py` 更新附錄雜湊。結果見 TEST_REPORT.md。

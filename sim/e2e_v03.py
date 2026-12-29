@@ -41,7 +41,7 @@ def start(tarpit=False, fail="open"):
            "host": {"web_roots": ["/srv/ashield-lab/www"]},
            "rules": {"webshell_file": {"rescan_seconds": 2}, "robots": {"disallow": ["/private/"]},
                      "forged_ua": {"claims": ["examplebot=192.0.2.200/32"]}, "no_backoff": {"grace_seconds": 1}},
-           "hooks": {"fail_mode": fail}, "deception": {"tarpit": tarpit, "tarpit_seconds": 2}}
+           "hooks": {"fail_mode": fail}, "shielding": {"storm": {"enabled": False}, "ssh_strict": {"enabled": False}, "budget": {"enabled": False}, "stale": {"enabled": False}}, "deception": {"tarpit": tarpit, "tarpit_seconds": 2}}
     with open(CONF, "w") as f: json.dump(cfg, f)
     os.chmod(CONF, 0o600)
     sh("systemctl", "start", "agent-shield", check=True)

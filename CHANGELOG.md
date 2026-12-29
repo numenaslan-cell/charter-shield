@@ -1,5 +1,15 @@
 # 變更紀錄
 
+## 0.4.0（2026-12-30）
+- 分散式攻擊模式、帳號失敗預算、SSH 陌生來源嚴格模式、nft SSH 連線限速、只用金鑰的建議設定。
+- 以記憶體內的 HMAC 密碼指紋辨識舊密碼用戶端。PAM 片段改用 expose_authtok。
+- 共用 IP 下以已驗證裝置區分；選用的保存期限（預設關閉）。
+- 連外學習模式與 egress_enable 審批、網域項目、更多本機旁路封鎖。
+- fanotify 與程序譜系歸屬，清理清單標明 recorded 或 inferred。
+- 撤銷回呼與 Python、Node、PHP 中介層範例。
+- CONSTITUTION.md 新增第十二至十五條草案。
+- 行為變更：陌生 SSH 來源預設只能失敗 2 次；22 埠預設限速。
+
 ## 0.3.0（2026-12-30）
 - 六位元燈號（改寫自 Messiahs 附則，© 2026 陳嗣傑）：必需位遮罩、累犯、封鎖加倍（上限 24 小時）、V=0 就地清理審批。新增 `lights`、`waive` 指令。APPENDIX-6BIT.md 以雜湊綁入 CONSTITUTION.md。
 - sshd 的 pam_exec 掛勾與 nginx auth_request 服務；fail-open（預設）／fail-closed。

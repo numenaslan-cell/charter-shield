@@ -258,6 +258,7 @@ class ProcWatch:
     def __init__(self, q, interesting):
         self.q, self.interesting, self.seen = q, interesting, {}
         self.live = False
+        self.lineage = None
         for pid in self._pids():          # 啟動前就存在的程序當基準
             self.seen[pid] = proc_start(pid)
         try:
@@ -287,7 +288,11 @@ class ProcWatch:
                 time.sleep(0.01); continue
             if len(data) >= 56:
                 what = struct.unpack_from("=I", data, 36)[0]
+                if what == 1 and self.lineage and len(data) >= 68:   # PROC_EVENT_FORK
+                    self.lineage.note(struct.unpack_from("=I", data, 64)[0])
                 if what == 2:   # PROC_EVENT_EXEC
+                    if self.lineage:
+                        self.lineage.note(struct.unpack_from("=I", data, 52)[0])
                     self._look(struct.unpack_from("=I", data, 52)[0])
 
     def poll(self):

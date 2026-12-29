@@ -55,6 +55,8 @@ def cmd_status(a):
     print(f"永久／網段封鎖（{len(s['permanent'])}）：" + ", ".join(s["permanent"]))
     print("已切斷對外連線：" + (", ".join(s["egress_cut"]) or "無"))
     print("連外管制：" + ("; ".join(f"{u} 只允許 {', '.join(v) or '（無）'}" for u, v in s["egress"].items()) or "未啟用"))
+    if s.get("storm"):
+        print("分散式攻擊模式：" + ", ".join(f"{k}({int(v - now)}s)" for k, v in s["storm"].items() if v > now))
     print("已鎖定帳號：" + (", ".join(s["locked"]) or "無"))
     print(f"待審（{len(s['pending'])}）")
     for p in s["pending"]:
@@ -137,6 +139,14 @@ def cmd_doctor(a):
                     pwd.getpwnam(u); say("FAIL", f"誘餌帳號 {u} 是真實帳號")
                 except KeyError:
                     pass
+            if cfg["lights"]["retention"]["enabled"]:
+                say("WARN", f"已啟用保存期限：閒置 {cfg['lights']['retention']['days']} 天的來源紀錄會被捨棄")
+            if cfg["shielding"]["shared"]["hook_only"]:
+                say("WARN", "暫時封鎖只在掛勾執行，沒接掛勾的服務不受保護")
+            k = P.state + "/pwfp.key"
+            if os.path.exists(k):
+                good = os.stat(k).st_uid == 0 and not os.stat(k).st_mode & 0o077
+                say("PASS" if good else "FAIL", "密碼指紋金鑰權限" + ("正確" if good else "過寬"))
             if cfg["mode"] == "monitor":
                 say("WARN", "目前是監看模式，不會實際封鎖")
             if not any(os.path.exists(f) for f in cfg["sources"]["web_logs"]):
@@ -168,7 +178,7 @@ def cmd_doctor(a):
                         egress_probe(cfg, u, s["egress"][u], say)
                         import glob
                         pw = pwd.getpwnam(u)
-                        for so in glob.glob(Egress.SOCKS) if cfg["egress"]["block_dns"] else ():
+                        for so in Egress(cfg).socks() if cfg["egress"]["block_dns"] else ():
                             rc = subprocess.run(["setpriv", f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--clear-groups", "test", "-w", so]).returncode
                             say("PASS" if rc else "FAIL", f"{u} " + ("不能" if rc else "仍能") + f"使用 {so}")
                 if s["egress"]:
@@ -177,6 +187,8 @@ def cmd_doctor(a):
                 if cfg and cfg["hooks"]["http_listen"]:
                     up2 = "http:" + cfg["hooks"]["http_listen"] in s["sources"]
                     say("PASS" if up2 else "FAIL", "auth_request 服務 " + cfg["hooks"]["http_listen"])
+                if "attrib:lineage-only" in s["sources"]:
+                    say("WARN", "fanotify 無法使用，檔案歸屬只能推測")
                 if "proc:poll" in s["sources"]:
                     say("WARN", "程序監看只能輪詢，短命程序容易漏掉")
             except Exception as e:
@@ -194,7 +206,7 @@ def egress_probe(cfg, u, allow, say):
         m = re.search(r'counter packets (\d+) .*shield-egress-%d"' % pw.pw_uid, Egress(cfg).listing())
         return int(m[1]) if m else None
     for dst in ("192.0.2.254", "198.51.100.254", "203.0.113.254"):
-        if any(ipaddress.ip_address(dst) in ipaddress.ip_network(n) for n in allow):
+        if any(ipaddress.ip_address(dst) in ipaddress.ip_network(n) for n in allow if "/" in n):
             continue
         rt = subprocess.run(["ip", "route", "get", dst], capture_output=True, text=True)
         if rt.returncode or rt.stdout.startswith(("broadcast", "local")):
@@ -263,10 +275,15 @@ def main(argv=None):
     x = sub.add_parser("unban", help="解除封鎖、斷網或鎖帳號"); x.add_argument("target")
     x = sub.add_parser("request", help="手動提出高風險動作"); x.add_argument("action", choices=config.HIGH_RISK); x.add_argument("target"); x.add_argument("--reason")
     x = sub.add_parser("report-login", help="通用登入掛勾"); x.add_argument("ip"); x.add_argument("user"); x.add_argument("result", choices=["ok", "fail"]); x.add_argument("--service", default="web")
+    x = sub.add_parser("egress-learn", help="查看學習到的連外目的地，或提出啟用"); x.add_argument("user", nargs="?")
     x = sub.add_parser("lights", help="六位元燈號"); x.add_argument("subject", help="IP 或 acct:帳號"); x.add_argument("--json", action="store_true")
     x = sub.add_parser("waive", help="豁免違規、恢復燈號"); x.add_argument("subject"); x.add_argument("which", help="all、bit1–bit6 或紀錄編號"); x.add_argument("--reason", required=True)
     sub.add_parser("egress-restore", help="開機還原連外管制")
     a = ap.parse_args(argv)
+    if a.cmd == "egress-learn":
+        if a.user:
+            return done(call(cmd="egress-learn", user=a.user))
+        print(json.dumps(call(cmd="status")["learned"], indent=1)); return 0
     if a.cmd == "waive":
         return done(call(cmd="waive", subject=a.subject, which=a.which, reason=a.reason))
     if a.cmd == "run":

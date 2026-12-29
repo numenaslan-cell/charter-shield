@@ -51,6 +51,8 @@ class Lights:
         e, d = row["event"], row["data"]
         if e == "violation":
             self.h.setdefault(d["subject"], []).append({"n": row["n"], "time": row["time"], **d, "waived": False})
+        elif e == "forgotten":
+            self.h.pop(d["subject"], None)
         elif e == "waive":
             for x in self.h.get(d["subject"], []):
                 if x["n"] in d["refs"]:

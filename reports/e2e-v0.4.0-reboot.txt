@@ -1,0 +1,46 @@
+ 23:26:14 up 0 min,  1 user,  load average: 2.06, 0.56, 0.19
+PASS really rebooted 
+PASS egress table present after boot 
+Result=success
+ActiveEnterTimestampMonotonic=29933779
+ ActiveEnterTimestampMonotonic=32480749
+
+PASS boot unit succeeded 
+PASS after reboot: learned allowed, others blocked 
+PASS after reboot: domain allowed 
+===== Agent Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS HMAC 紀錄鏈完整（104 筆）
+PASS agent-shield 服務執行中
+PASS nft 規則表 inet agent_shield 存在
+PASS 事件來源：sshd:journald, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+PASS www-data 連外管制生效中
+PASS 實測 www-data 連往未允許位址被擋下
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve.Monitor
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve
+PASS www-data 不能使用 /run/systemd/netif/io.systemd.Network
+PASS www-data 不能使用 /run/systemd/io.systemd.Hostname
+PASS www-data 不能使用 /run/cloud-init/share/final-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/config-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/network-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/local-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/final.sock
+PASS www-data 不能使用 /run/cloud-init/share/config.sock
+PASS www-data 不能使用 /run/cloud-init/share/network.sock
+PASS www-data 不能使用 /run/cloud-init/share/local.sock
+PASS www-data 不能使用 /run/ssh-unix-local/socket
+PASS 連外管制開機還原已啟用
+PASS auth_request 服務 127.0.0.1:8899
+DOCTOR SUMMARY pass=29 warn=1 fail=0
+
+PASS doctor after reboot 
+PASS egress off 
+REBOOT SUMMARY pass=7 fail=0

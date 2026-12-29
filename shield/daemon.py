@@ -1,6 +1,6 @@
 """常駐程式：收集事件 → 偵測 → 閘門。單一執行緒處理，CLI 透過 root 專用 socket 下指令。"""
 import grp, json, os, queue, signal, socket, struct, sys, threading, time
-from . import VERSION, collect, config, hooks, integrity
+from . import VERSION, attrib, collect, config, hooks, integrity
 from .auditlog import AuditLog, LogError
 from .detect import Detector
 from .firewall import Egress, Nft, NullFirewall
@@ -16,6 +16,10 @@ class Paths:
         self.run = base + "/run/agent-shield"
         self.ctl = self.run + "/ctl.sock"
         self.hook = self.run + "/hook.sock"
+
+
+def g_learned(d):
+    return {u: sorted(v) for u, v in d.learned.items()}
 
 
 def _listen(path, mode, gid=0):
@@ -65,10 +69,11 @@ class Daemon:
         self.gate = Gate(self.cfg, self.log, self.nft if mode == "enforce" else NullFirewall(), host, mode=mode,
                          egress=Egress(self.cfg) if mode == "enforce" else None)
         self.mem = os.path.join(paths.state, "memory.json")
+        self.learned, self.learned_dirty = {}, False
         try:
             with open(self.mem) as f:
                 m = json.load(f)
-            self.gate.known = m.get("known", {}); self.gate.guard_last = m.get("guard_used", {}); self.det.ultra = defaultdict(list, m.get("ultra", {}))
+            self.gate.known = m.get("known", {}); self.gate.guard_last = m.get("guard_used", {}); self.gate.devices = m.get("devices", {}); self.gate.policy.load(m.get("policy", {})); self.learned = m.get("learned", {}); self.det.ultra = defaultdict(list, m.get("ultra", {}))
         except (OSError, ValueError):
             pass
         dec = self.cfg["deception"]
@@ -80,6 +85,11 @@ class Daemon:
             with open(bp) as f:
                 self.det.bait = json.load(f)
         self.recent_files = []
+        self.facts = {}
+        self.lin = self.writer = None
+        self.warned = {}
+        self.cbkey = self._key("callback.key")
+        self._key("pwfp.key")
         self.pam_seen = {}
         self.gate.on_forget = self.det.forget
         self.q = queue.Queue(maxsize=200000)
@@ -100,6 +110,10 @@ class Daemon:
             collect.SynCapture(self.q, src["capture_interfaces"]); self.active.append("syn-capture")
         if src["host_monitor"]:
             self.procs = collect.ProcWatch(self.q, lambda i: True)
+            if self.cfg["lights"]["attribution"]:
+                self.lin = self.procs.lineage = attrib.Lineage()
+                self.writer = attrib.Writer(self.cfg["host"]["web_roots"], self.cfg["rules"]["webshell_file"]["extensions"], self.lin)
+                self.active.append("attrib:" + ("fanotify" if self.writer.live else "lineage-only"))
             self.active.append("proc:" + ("netlink" if self.procs.live else "poll"))
             self.files = collect.FileWatch(self.cfg["host"]["web_roots"], self.cfg["rules"]["webshell_file"]["extensions"])
             self.active.append("files")
@@ -141,9 +155,20 @@ class Daemon:
             json.dump(obj, f)
         os.replace(path + ".tmp", path)
 
+    def _key(self, name):
+        p = os.path.join(self.paths.state, name)
+        if not os.path.exists(p):
+            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(os.urandom(32).hex().encode())
+        os.chmod(p, 0o600)
+        with open(p, "rb") as f:
+            return f.read()
+
     def persist(self):
-        if self.gate.known_dirty or self.det.ultra_dirty:
-            self._save(self.mem, {"known": self.gate.known, "guard_used": self.gate.guard_last, "ultra": dict(self.det.ultra)})
+        if self.gate.known_dirty or self.det.ultra_dirty or self.gate.policy.dirty or self.learned_dirty:
+            self.gate.policy.dirty = self.learned_dirty = False
+            self._save(self.mem, {"devices": self.gate.devices, "policy": self.gate.policy.dump(), "learned": self.learned, "known": self.gate.known, "guard_used": self.gate.guard_last, "ultra": dict(self.det.ultra)})
             self.gate.known_dirty = self.det.ultra_dirty = False
 
     def _ask(self, op, q):
@@ -163,7 +188,7 @@ class Daemon:
             _, uid, _ = struct.unpack("3i", c.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             svc = "ssh" if uid == 0 and j.get("service") == "ssh" else r[3]
             dev = j.get("device") if isinstance(j.get("device"), str) else ""
-            res = self._ask(op, {"ip": r[0], "user": r[1], "ok": r[2], "svc": svc, "device": dev[:256]})
+            res = self._ask(op, {"ip": r[0], "user": r[1], "ok": r[2], "svc": svc, "device": dev[:256], "pwfp": j.get("pwfp")})
             if res is not None:
                 c.sendall((json.dumps(res) + "\n").encode())
             return
@@ -184,7 +209,7 @@ class Daemon:
 
     def _subj(self, s):
         from .util import norm_ip
-        return s if s.startswith("acct:") else norm_ip(s)
+        return s if s.startswith(("acct:", "dev:")) else norm_ip(s)
 
     def command(self, req):
         g, cmd, by = self.gate, req.get("cmd"), str(req.get("by", "root"))[:64]
@@ -192,12 +217,26 @@ class Daemon:
         if cmd == "status":
             return {"ok": True, "version": VERSION, "mode": g.mode, "uptime": int(time.time() - self.started),
                     "sources": self.active, "events": self.counts, "integrity_errors": self.integrity,
-                    "egress": {u: sorted(p["allow"]) for u, p in g.pol.items()}, "bans": g.bans, "login_holds": g.holds, "guarded_accounts": g.guards, "rate_limited": g.slows, "permanent": g.perms, "egress_cut": list(g.cuts),
+                    "storm": g.policy.storm, "learned": g_learned(self), "egress": {u: sorted(p["allow"]) for u, p in g.pol.items()}, "bans": g.bans, "login_holds": g.holds, "guarded_accounts": g.guards, "rate_limited": g.slows, "permanent": g.perms, "egress_cut": list(g.cuts),
                     "locked": list(g.locks), "pending": list(g.pending.values()), "log_rows": len(self.log.rows())}
         if cmd == "approve":
             if self.integrity:
                 return {"ok": False, "msg": "規則文件或程式碼雜湊不符，拒絕審批"}
-            return g.decide(req.get("id"), True, req.get("phrase", ""), by)
+            n = len(g.revoked)
+            r = g.decide(req.get("id"), True, req.get("phrase", ""), by)
+            for ev in g.revoked[n:]:
+                for url in self.cfg["hooks"]["callbacks"]:
+                    hooks.callback(url, self.cbkey, {"event": "revoke", **ev})
+            return r
+        if cmd == "egress-learn":
+            u = str(req.get("user", ""))
+            try:
+                g.check("egress_enable", u)
+            except Refused as e:
+                return {"ok": False, "msg": str(e)}
+            allow = sorted(self.learned.get(u, {}))
+            rid = g.request("egress_enable", u, f"依學習到的 {len(allow)} 個目的地啟用連外管制", evidence={"allow": allow}, by=by)
+            return {"ok": bool(rid), "msg": rid or "未建立"}
         if cmd == "lights":
             return {"ok": True, **g.lights.report(self._subj(req.get("subject", "")))}
         if cmd == "waive":
@@ -214,8 +253,7 @@ class Daemon:
                 g.check(a, t)
                 ev = None
                 if a == "purge":
-                    ln = g.links.get(g.check(a, t), {})
-                    ev = {k: sorted(ln.get(k, ())) for k in ("accounts", "files", "procs")}
+                    ev = g.purge_evidence(g.check(a, t))
                 rid = g.request(a, t, str(req.get("reason") or "管理者手動提出"), evidence=ev, by=by)
             except Refused as e:
                 return {"ok": False, "msg": str(e)}
@@ -224,6 +262,13 @@ class Daemon:
 
     def dispatch(self, ev):
         kind = ev[0]
+        if kind == "egress_refresh":
+            try:
+                if self.gate.pol:
+                    self.gate.egress.apply(self.gate._polmap(), fresh=False)
+            except Exception as e:
+                print(f"連外規則更新失敗：{e}", file=sys.stderr)
+            return
         if kind == "hook":
             try:
                 ev[3].put(self.hook(ev[1], ev[2]))
@@ -243,38 +288,88 @@ class Daemon:
                 ev[2].put({"ok": False, "msg": f"錯誤：{e}"})
             return
         self.counts[kind] = self.counts.get(kind, 0) + 1
-        self.feed(getattr(self.det, kind)(*ev[1:]))
+        ds = getattr(self.det, kind)(*ev[1:])
+        if ds and getattr(self, "lin", None):
+            for d in ds:
+                try:
+                    f = (self.writer.get(d["evidence"]["path"]) if self.writer else None) if kind == "newfile" else \
+                        self.lin.facts(d["evidence"]["pid"]) if kind == "proc" else None
+                except Exception:
+                    f = None
+                if f:
+                    d["evidence"]["origin"] = f
+                    self.facts[d["key"]] = f
+                    if len(self.facts) > 2000:
+                        del self.facts[next(iter(self.facts))]
+        self.feed(ds)
 
     def feed(self, ds):
         if not ds:
             return
+        for d in ds:
+            self._attribute(d)       # 先連好，V=0 的清單才會完整
         self.gate.handle_all(ds)
         self.relink()
+
+    def _attribute(self, d):
+        facts = getattr(self, "facts", {})
+        f = facts.get(d["key"]) or {}
         w = self.cfg["lights"]["link_window_seconds"]
-        for d in ds:
-            if d["rule"] == "webshell_file":
-                p = d["evidence"]["path"]
-                self.recent_files = (self.recent_files + [(d["ts"], p)])[-100:]
-            elif d["rule"] in ("web_spawn", "reverse_shell", "tunnel"):
-                u = d["evidence"].get("user")
-                for s, ln in list(self.gate.links.items()):
-                    names = {os.path.basename(f).lower() for f in ln["files"]}
-                    if u in ln["accounts"] or (u in self.det.web_accounts and any(n in names and -5 <= d["ts"] - t <= w for t, n in self.det.seen_paths.get(s, ()))):
-                        self.gate.link(s, "procs", d["key"])
-        self.relink()
+        if d["rule"] == "webshell_file":
+            p = d["evidence"]["path"]
+            if f.get("ssh_peer"):
+                self.gate.link(f["ssh_peer"], "files", p, f"recorded:fanotify pid={f['pid']} uid={f.get('uid')} via ssh session")
+                return
+            self.recent_files = (self.recent_files + [(d["ts"], p)])[-100:]
+            self.relink()
+        elif d["rule"] in ("web_spawn", "reverse_shell", "tunnel"):
+            u = d["evidence"].get("user")
+            if f.get("ssh_peer"):
+                self.gate.link(f["ssh_peer"], "procs", d["key"], f"recorded:lineage uid={f.get('uid')} via ssh session")
+                return
+            anc = {x[x.rindex("[") + 1:-1] for x in f.get("lineage", [])[1:]}
+            for s, ln in list(self.gate.links.items()):
+                if anc & ln["procs"]:
+                    self.gate.link(s, "procs", d["key"], "recorded:child of linked process")
+                    continue
+                if u in ln["accounts"]:
+                    self.gate.link(s, "procs", d["key"], "inferred:runs as compromised account")
+                    continue
+                names = {os.path.basename(x).lower() for x in ln["files"]}
+                if u in self.det.web_accounts and any(n in names and -5 <= d["ts"] - t <= w for t, n in self.det.seen_paths.get(s, ())):
+                    self.gate.link(s, "procs", d["key"], f"inferred:timing (recorded uid={f.get('uid', '?')})")
 
     def relink(self):
-        """把新出現的腳本檔連到存取過同名檔案的可疑來源（推測，交由審批者判斷）。"""
+        """沒有直接證據時，把新腳本檔連到存取過同名檔案的可疑來源，並標明是推測。"""
         if not self.recent_files:
             return
         w = self.cfg["lights"]["link_window_seconds"]
         now = time.time()
+        facts = getattr(self, "facts", {})
         self.recent_files = [(t, p) for t, p in self.recent_files if now - t < w]
         for t, p in self.recent_files:
             name = os.path.basename(p).lower()
+            f = facts.get(p)
+            basis = f"inferred:web log (recorded writer pid={f['pid']} uid={f.get('uid', '?')})" if f else "inferred:web log (no writer record)"
             for s in list(self.gate.lights.h):
                 if any(n == name and abs(ts - t) <= w for ts, n in self.det.seen_paths.get(s, ())):
-                    self.gate.link(s, "files", p)
+                    self.gate.link(s, "files", p, basis)
+
+    def feed_dev(self, ds, ip, device):
+        """已驗證裝置自己的違規記在該裝置上，不連累同一 IP。"""
+        if not ds or not self.gate.device_ok(device):
+            return self.feed(ds)
+        from . import lights as L6
+        g, k = self.gate, self.gate._dev(device)
+        d = L6.pick(ds).get(ip)
+        rest = [x for x in ds if x["src"] != ip]
+        for x in ds:
+            if x["src"] == ip:
+                n = g.handle({**x, "action": "log", "proposals": []})
+                if x is d and g.lc["enabled"]:
+                    bit = L6.RULE_BITS[x["rule"]]
+                    g._w("violation", subject=k, bit=bit, rule=x["rule"], ref=n, reason=x["reason"][:200], v=L6.clear(g.lights.value(k), bit), at=g.clock(), ip=ip)
+        self.feed(rest)
 
     def denied(self, ip, why):
         self.counts["denied"] = self.counts.get("denied", 0) + 1
@@ -295,7 +390,7 @@ class Daemon:
             if q["user"] in det.honey or q["user"] == det.bait.get("user"):
                 self.feed(det.auth(now, ip, q["user"], False, q["svc"], sync=True))
                 return {"allow": g.mode != "enforce", "reason": "denied"}
-            allow, why = g.login_check(ip, q["user"], q["device"])
+            allow, why = g.login_check(ip, q["user"], q["device"], q["svc"])
             if not allow:
                 self.denied(ip, why)
             return {"allow": allow, "reason": why}
@@ -303,21 +398,39 @@ class Daemon:
             self.counts["auth"] = self.counts.get("auth", 0) + 1
             if q["svc"] == "ssh":
                 self.pam_seen[ip] = now
+            user, pol = q["user"][:128], g.policy
+            pol.release(ip, q["svc"])
+            known = g.is_known(ip, user, q["device"])
+            if q["ok"]:
+                pol.stale.drop(ip, user)
+            elif pol.stale.seen(ip, user, q.get("pwfp")):
+                g.login_done(ip, user, False, False)
+                self.counts["stale"] = self.counts.get("stale", 0) + 1
+                if now - self.warned.get((ip, user), 0) > 3600:
+                    if len(self.warned) > 5000:
+                        self.warned.clear()
+                    self.warned[(ip, user)] = now
+                    self.log.write("stale_client", src=ip, user=user, service=q["svc"], reason="重複送出同一個錯誤密碼，視為存了舊密碼的用戶端")
+                return {"ok": True, "stale": True}
+            elif not known and not g._shielded(ip):
+                pol.failed(ip, user, q["svc"])
             # 這個來源或裝置以前就成功登入過此帳號，不因別人的攻擊而受罰
-            ds = [] if q["ok"] and g.is_known(ip, q["user"], q["device"]) else det.auth(now, ip, q["user"], q["ok"], q["svc"], sync=True)
-            g.login_done(ip, q["user"], q["ok"], bool(ds), q["device"])
-            self.feed(ds)
+            ds = [] if q["ok"] and known else det.auth(now, ip, user, q["ok"], q["svc"], sync=True)
+            g.login_done(ip, user, q["ok"], bool(ds), q["device"])
+            self.feed_dev(ds, ip, q["device"])
             return {"ok": True}
         # nginx
+        dev = q.get("device", "")
+        feed = lambda ds: self.feed_dev(ds, ip, dev)
         tok = det.bait.get("token")
         if tok and (tok in q["cred"] or tok in q["uri"] or (q["user"] and q["user"] == det.bait.get("user"))):
-            self.feed(det.bait_used(now, ip, "web"))
+            feed(det.bait_used(now, ip, "web"))
         elif q["user"] and q["user"] in det.honey:
-            self.feed(det.auth(now, ip, q["user"], False, "web", sync=True))
+            feed(det.auth(now, ip, q["user"], False, "web", sync=True))
         from urllib.parse import unquote
         path = unquote(unquote(q["uri"].split("?", 1)[0])).lower()
         if det.is_trap(path):
-            self.feed(det.trap(now, ip, path))
+            feed(det.trap(now, ip, path))
             if op == "trap":
                 return {"body": hooks.bait_body(det.bait) if det.bait and path == dec["bait_path"].lower() else ""}
         if op == "trap":
@@ -327,11 +440,11 @@ class Daemon:
             "admin" if any(path.startswith(p.lower()) for p in h["admin_prefixes"]) else \
             "login" if any(path.startswith(p.lower()) for p in h["login_prefixes"]) else "web"
         if area == "login" and q["user"]:
-            allow, why = g.login_check(ip, q["user"])
+            allow, why = g.login_check(ip, q["user"], dev)
             if allow:
                 g.login_done(ip, q["user"], False, False)   # nginx 不會回報結果，所以不保留進行中名額
         else:
-            allow, why = g.access(ip, area, q["authed"], q["mfa"])
+            allow, why = g.access(ip, area, q["authed"], q["mfa"], dev)
         if not allow:
             self.denied(ip, why)
         r = {"allow": allow, "reason": why}
@@ -355,6 +468,30 @@ class Daemon:
                     r = collect.parse_hook(line)
                     if r:
                         self.dispatch(("auth", now, *r))
+
+    def egress_upkeep(self):
+        g, c = self.gate, self.cfg["egress"]
+        if g.mode != "enforce" or self.integrity:
+            return
+        if c["auto_propose"]:
+            asked = None
+            for u, m in self.learned.items():
+                allow = sorted(k for k, v in m.items() if v == "monitor")
+                if allow and u not in g.pol and u not in g.cuts:
+                    if asked is None:
+                        asked = {r["data"]["target"] for r in self.log.rows() if r["event"] == "requested" and r["data"]["action"] == "egress_enable"}
+                    if u not in asked:
+                        g.request("egress_enable", u, f"依監看期間學到的 {len(allow)} 個目的地啟用連外管制（請確認沒有可疑位址）", evidence={"allow": allow})
+        pol = g._polmap()
+        if any("/" not in a for v in pol.values() for a in v) and time.time() >= getattr(self, "next_dns", 0):
+            self.next_dns = time.time() + c["refresh_seconds"]
+            def work():
+                try:
+                    g.egress.expand(pol)
+                    self.q.put(("egress_refresh",))
+                except Exception as e:
+                    print(f"網域更新失敗：{e}", file=sys.stderr)
+            threading.Thread(target=work, daemon=True).start()
 
     def run(self):
         stop = []
@@ -380,6 +517,11 @@ class Daemon:
                     for dst, port, uid in self.nft.observed():
                         u = self.uids.get(uid) or (uid if uid in self.uids.values() else None)
                         if u:
+                            if self.cfg["egress"]["learn"] and u not in self.gate.pol:
+                                L_ = self.learned.setdefault(u, {})
+                                net = dst + ("/128" if ":" in dst else "/32")
+                                if net not in L_ and len(L_) < 200:
+                                    L_[net] = self.gate.mode; self.learned_dirty = True
                             if u in self.gate.pol:
                                 continue       # 已由連外管制處理
                             for d in self.det.outbound(now, u, dst, port):
@@ -387,11 +529,18 @@ class Daemon:
                                 self.gate.handle(d)
             if self.files and now >= nxt_files:
                 nxt_files = now + self.cfg["rules"]["webshell_file"]["rescan_seconds"]
+                if self.writer and self.writer.fd >= 0:
+                    self.writer.mark()
                 for p, owner in self.files.poll():
                     self.dispatch(("newfile", now, p, owner))
+            if now >= getattr(self, "next_up", 0):
+                self.next_up = now + min(60, self.cfg["egress"]["refresh_seconds"])
+                self.egress_upkeep()
             if now >= nxt_gc:
                 nxt_gc = now + 60
                 self.det.gc(now)
+                self.gate.policy.gc()
+                self.gate.retention()
                 self.persist()
                 self.pam_seen = {k: t for k, t in self.pam_seen.items() if now - t < 60}
         if self.journal:
