@@ -35,9 +35,12 @@ def get(src, path, port=8080, timeout=1.5, ua="ashield-sim"):
 
 def ssh(src, user, pw="wrong-guess"):
     env = dict(os.environ, SSH_ASKPASS="/srv/ashield-lab/askpass", SSH_ASKPASS_REQUIRE="force", LAB_PW=pw)
-    p = subprocess.run(["ssh", "-b", src, "-p", "2222", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+    try:
+        p = subprocess.run(["ssh", "-b", src, "-p", "2222", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
                         "-o", "PubkeyAuthentication=no", "-o", "PreferredAuthentications=password", "-o", "NumberOfPasswordPrompts=1",
-                        "-o", "ConnectTimeout=2", f"{user}@{TARGET}"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                        "-o", "ConnectTimeout=2", f"{user}@{TARGET}"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
     e = p.stderr
     if "Permission denied" in e:
         return "fail"

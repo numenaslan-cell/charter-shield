@@ -14,7 +14,8 @@ def sha(p):
 def bound_files(root=ROOT):
     root = Path(root)
     fs = [str(p.relative_to(root)) for p in sorted((root / "shield").glob("*.py"))]
-    return fs + ["config/default.json", "deploy/agent-shield.service", "install.sh"]
+    fs += [str(p.relative_to(root)) for p in sorted((root / "deploy").glob("*"))]
+    return fs + ["APPENDIX-6BIT.md", "config/default.json", "install.sh"]
 
 
 def check(root=ROOT, pin=None):

@@ -6,7 +6,8 @@ from .util import read_private, strict_json
 
 ROOT = Path(__file__).resolve().parent.parent
 AUTO_ACTIONS = ("log", "rate_limit", "temp_ban", "hold", "guard_account")
-HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress")
+HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress",
+             "purge", "egress_on", "egress_off", "egress_allow", "egress_deny")
 MAX_TEMP_BAN = 86400
 HOST_RULES = ("web_spawn", "reverse_shell", "web_outbound", "tunnel", "webshell_file")
 # 每條規則能提出哪些高風險動作（取決於它手上有什麼目標）
@@ -19,6 +20,7 @@ ALLOWED_PROPOSALS = {
     "reverse_shell": ("kill_process", "cut_egress"),
     "spray_cadence": (),
     "account_guard": (),
+    **{k: () for k in ("no_backoff", "robots", "bad_protocol", "admin_probe")},
     "webshell_file": ("cut_egress",),
 }
 
@@ -91,6 +93,31 @@ def validate(cfg):
         raise ConfigError("lockout_guard.trigger_failures 必須小於 assumed_lockout，才能搶在鎖帳號之前")
     if not g["trigger_failures"] <= g["ban_failures"] < g["assumed_lockout"]:
         raise ConfigError("lockout_guard.ban_failures 必須介於 trigger_failures 與 assumed_lockout 之間")
+    if cfg["lights"]["max_ban_seconds"] > MAX_TEMP_BAN:
+        raise ConfigError(f"lights.max_ban_seconds 不得超過 {MAX_TEMP_BAN}")
+    h = cfg["hooks"]
+    if h["fail_mode"] not in ("open", "closed"):
+        raise ConfigError("hooks.fail_mode 只能是 open 或 closed")
+    if h["http_listen"] and not re.fullmatch(r"127\.0\.0\.1:\d{2,5}", h["http_listen"]):
+        raise ConfigError("hooks.http_listen 只能綁 127.0.0.1")
+    for p in h["admin_prefixes"] + h["login_prefixes"] + cfg["deception"]["trap_paths"] + cfg["rules"]["robots"]["disallow"]:
+        if not p.startswith("/") or p == "/":
+            raise ConfigError(f"路徑前綴不合法：{p}")
+    d = cfg["deception"]
+    if d["bait_path"] and not any(d["bait_path"].startswith(t) for t in d["trap_paths"]):
+        raise ConfigError("deception.bait_path 必須在陷阱路徑底下")
+    for a in d["honey_accounts"]:
+        if a in cfg["protected_accounts"] or a == "root":
+            raise ConfigError("誘餌帳號不能是管理帳號")
+    for cl in cfg["rules"]["forged_ua"]["claims"]:
+        ua, _, nets = cl.partition("=")
+        if not ua or not nets:
+            raise ConfigError("forged_ua.claims 格式為 'googlebot=66.249.64.0/19,2001:4860::/32'")
+        for n in nets.split(","):
+            try:
+                ipaddress.ip_network(n, strict=False)
+            except ValueError:
+                raise ConfigError(f"不合法的位址：{n}")
     for a in cfg["protected_accounts"] + cfg["host"]["web_accounts"]:
         if not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", a):
             raise ConfigError(f"不合法的帳號：{a}")

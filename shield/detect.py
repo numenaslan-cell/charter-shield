@@ -75,6 +75,54 @@ class Detector:
         self.uas = list(sig.ARTEX_UA) + [x.lower() for x in a["extra_user_agents"]]
         self.apaths = list(sig.ARTEX_PATHS) + [x.lower() for x in a["extra_paths"]]
         self.web_accounts = set(cfg["host"]["web_accounts"])
+        self.dec = cfg["deception"]
+        self.traps = [t.lower() for t in self.dec["trap_paths"]] if self.dec["enabled"] else []
+        self.honey = set(self.dec["honey_accounts"]) if self.dec["enabled"] else set()
+        self.bait = {}                      # {"user":..., "token":...}
+        self.admin = [p.lower() for p in cfg["hooks"]["admin_prefixes"]]
+        self.claims = []
+        for cl in self.r["forged_ua"]["claims"]:
+            u, _, n = cl.partition("=")
+            self.claims.append((u.lower(), [ipaddress.ip_network(x, strict=False) for x in n.split(",")]))
+        self.ultra = defaultdict(list)      # src -> [ts]，由 daemon 持久化
+        self.ultra_dirty = False
+        self.misc = defaultdict(deque)
+        self.seen_paths = defaultdict(lambda: deque(maxlen=300))   # src -> (ts, basename)
+
+    def is_trap(self, path):
+        return any(unquote(path.split("?", 1)[0]).lower().startswith(t) for t in self.traps)
+
+    def trap(self, ts, src, path):
+        out = []
+        if self._on("trap_path") and not in_nets(src, self.allow) and self.is_trap(path):
+            bait = bool(self.bait) and unquote(path.split("?", 1)[0]).lower() == self.dec["bait_path"].lower()
+            # 誘餌檔不立即在防火牆封鎖，讓對方有機會拿假憑證來用；位4 照樣熄滅
+            self._emit(out, "trap_path", src, "碰到陷阱路徑：正常使用者不會連到這裡", {"path": path[:200]}, ts, src,
+                       action="log" if bait else None)
+        return out
+
+    def bait_used(self, ts, src, where):
+        out = []
+        if self._on("honey_cred") and not in_nets(src, self.allow):
+            self.suspect[src] = ts
+            self._emit(out, "honey_cred", src, "使用了只放在誘餌設定檔裡的憑證，確認為攻擊者", {"where": where, "confirmed": True}, ts, src, confirmed=True)
+        return out
+
+    def _count(self, out, rule, ts, src, why, ev):
+        c = self.r[rule]
+        if not c["enabled"]:
+            return
+        q = self.misc[(rule, src)]; q.append((ts,)); _trim(q, ts, c["window"])
+        while len(q) > 1000:
+            q.popleft()
+        if len(q) >= c.get("min_hits", c.get("min_retries", 1)):
+            self._emit(out, rule, src, why.format(n=len(q), w=c["window"]), {**ev, "count": len(q)}, ts, src)
+            q.clear()
+
+    def retry(self, ts, src):
+        out = []
+        self._count(out, "no_backoff", ts, src, "被擋下後仍在 {w} 秒內重試 {n} 次", {})
+        return out
 
     def _on(self, name):
         return self.r[name]["enabled"]
@@ -102,14 +150,15 @@ class Detector:
 
     def forget(self, src):
         """解除封鎖後清掉該來源的計數，讓它重新開始。"""
-        for d in self._maps():
+        for d in self._maps() + (self.ultra,):
             d.pop(src, None)
+        self.ultra_dirty = True
         self.suspect.pop(src, None)
         for k in [k for k in self.fired if k[1] == src or k[1].endswith(":" + src)]:
             del self.fired[k]
 
     def gc(self, now):
-        horizon = max([v.get("window", 0) for v in self.r.values()] + [self.cool])
+        horizon = max([v.get("window", 0) for k, v in self.r.items() if k != "ultra_slow"] + [self.cool])
         for d in (self.fail_src, self.fail_user, self.slow_fail, self.reqs):
             for k in [k for k, q in d.items() if not q or q[-1][0] < now - horizon]:
                 del d[k]
@@ -121,6 +170,11 @@ class Detector:
         for k in [k for k, q in self.secs.items() if not q or next(reversed(q)) < now - 600]:
             del self.secs[k]; self.checked.pop(k, None)
         self.bucket = {k: v for k, v in self.bucket.items() if v[1] >= now - 3600}
+        self.misc = defaultdict(deque, {k: q for k, q in self.misc.items() if q and q[-1][0] >= now - 3600})
+        self.seen_paths = defaultdict(lambda: deque(maxlen=300), {k: q for k, q in self.seen_paths.items() if q and q[-1][0] >= now - 3600})
+        w = self.r["ultra_slow"]["window"]
+        for k in [k for k, v in self.ultra.items() if not v or v[-1] < now - w]:
+            del self.ultra[k]
         self.fired = {k: t for k, t in self.fired.items() if t >= now - self.cool}
         self.suspect = {k: t for k, t in self.suspect.items() if t >= now - horizon}
 
@@ -131,7 +185,15 @@ class Detector:
             return out
         user = user[:128]
         sa = self.r["success_after_attack"]
+        if self.bait and user == self.bait.get("user"):
+            return self.bait_used(ts, src, service)
+        if user in self.honey and self._on("honey_account"):
+            self.suspect[src] = ts
+            self._emit(out, "honey_account", src, f"嘗試登入不存在的誘餌帳號 {user}", {"user": user, "service": service}, ts, src)
+            return out
         if ok:
+            if self.ultra.pop(src, None):
+                self.ultra_dirty = True
             if sa["enabled"]:
                 q = self.fail_user.get(user, deque())
                 _trim(q, ts, sa["window"])
@@ -181,6 +243,16 @@ class Detector:
                 self._emit(out, "slow_bruteforce", src,
                            f"慢速暴力破解：{c['window']} 秒內失敗 {len(q)} 次且沒有成功登入（門檻 {c['min_failures']}，或漏桶超過 {c['bucket_capacity']}）",
                            {"failures": len(q), "bucket": round(lvl, 1), "service": service}, ts, src, credit="cs_slow")
+        c = self.r["ultra_slow"]
+        if c["enabled"]:
+            if len(self.ultra) > 50000:
+                self.ultra.clear()
+            u = [t for t in self.ultra[src] if t >= ts - c["window"]][-(int(c["min_failures"]) + 5):] + [ts]
+            self.ultra[src] = u; self.ultra_dirty = True
+            if len(u) >= c["min_failures"] and u[-1] - u[0] > self.r["slow_bruteforce"]["window"] / 2:
+                self.suspect[src] = ts
+                self._emit(out, "ultra_slow", src, f"極慢速猜密碼：{int((u[-1] - u[0]) / 3600)} 小時內累積失敗 {len(u)} 次且沒有成功登入",
+                           {"failures": len(u), "service": service}, ts, src)
         c = self.r["lockout_guard"]
         if c["enabled"]:
             ss = [s for t, s in qu if t >= ts - c["window"]]
@@ -292,6 +364,23 @@ class Detector:
         low = unquote(unquote(path[:2000])).lower()
         bare = low.split("?", 1)[0]
         static = bare.endswith(tuple(self.r["tempo_fast"]["ignore_suffixes"]))
+        if self.bait.get("token") and self.bait["token"] in path:
+            return self.bait_used(ts, src, "web")
+        if self.traps and any(bare.startswith(t) for t in self.traps):
+            return self.trap(ts, src, path)
+        name = bare.rsplit("/", 1)[-1][:100]
+        if "." in name and any(e in name for e in self.r["webshell_file"]["extensions"]):
+            self.seen_paths[src].append((ts, name))
+        if ua:
+            for claim, nets in self.claims:
+                if self._on("forged_ua") and claim in ua.lower() and not in_nets(src, nets):
+                    self._emit(out, "forged_ua", src, f"自稱 {claim}，但來源不在其公告網段內", {"user_agent": ua[:200]}, ts, src)
+        if any(bare.startswith(p.lower()) for p in self.r["robots"]["disallow"]):
+            self._count(out, "robots", ts, src, "無視 robots.txt：{w} 秒內存取禁止路徑 {n} 次", {"path": path[:200]})
+        if status in (400, 414, 431) or not path.startswith(("/", "http")) and path != "*":
+            self._count(out, "bad_protocol", ts, src, "違反協定：{w} 秒內 {n} 個格式錯誤的請求", {"status": status})
+        if status in (401, 403) and any(bare.startswith(p) for p in self.admin):
+            self._count(out, "admin_probe", ts, src, "未經授權反覆存取管理區：{w} 秒內 {n} 次", {"path": path[:200]})
 
         # 來源：ThreatDefence web_artex_user_agent、web_artex_placeholder_probe_paths
         if self._on("agent_signature"):

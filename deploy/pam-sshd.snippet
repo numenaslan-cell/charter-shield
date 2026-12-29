@@ -1,0 +1,9 @@
+# 憲盾 PAM 掛勾（Debian，只適用以 pam_unix 驗證密碼的主機）。
+# 先備份 /etc/pam.d/sshd，並保留一條已登入的連線再測試。
+# 用下面五行取代 /etc/pam.d/sshd 裡的「@include common-auth」；common-account 等其他行保留。
+# 若有 2FA、LDAP、faillock，請自行調整，不要直接套用。
+auth    [success=ok default=die]        pam_exec.so quiet /opt/agent-shield/deploy/agent-shield-pam check
+auth    [success=1 default=ignore]      pam_unix.so
+auth    [default=die]                   pam_exec.so quiet /opt/agent-shield/deploy/agent-shield-pam fail
+auth    optional                        pam_exec.so quiet /opt/agent-shield/deploy/agent-shield-pam ok
+auth    required                        pam_permit.so

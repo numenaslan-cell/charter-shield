@@ -1,5 +1,16 @@
 # 變更紀錄
 
+## 0.3.0（2026-12-30）
+- 六位元燈號（改寫自 Messiahs 附則，© 2026 陳嗣傑）：必需位遮罩、累犯、封鎖加倍（上限 24 小時）、V=0 就地清理審批。新增 `lights`、`waive` 指令。APPENDIX-6BIT.md 以雜湊綁入 CONSTITUTION.md。
+- sshd 的 pam_exec 掛勾與 nginx auth_request 服務；fail-open（預設）／fail-closed。
+- 網頁服務帳號的連外允許清單，變更須審批，開機自動還原。
+- 誘餌：陷阱路徑、隱藏連結、誘餌帳號、誘餌憑證、可選的慢速回應。
+- 新規則：ultra_slow、forged_ua、no_backoff、robots、bad_protocol、admin_probe、trap_path、honey_account、honey_cred。
+- 已知登入來源跨重啟保存；同步掛勾支援裝置權杖。
+- 新審批動作：purge、egress_on、egress_off、egress_allow、egress_deny。
+- 修正停止服務時 nft 子程序被一併終止而異常結束的問題；帳號保護已用掉的次數跨重啟保存。
+- 行為變更：暫時封鎖會隨違規次數加倍；熄燈造成的存取限制不會自動到期；hook.sock 一律建立（未設群組時僅 root 可用）。
+
 ## 0.2.0（2026-12-30）
 - 產品定名憲盾 Charter Shield；程式與資料夾暫用 Agent Shield。
 - 整合 ThreatDefence、CrowdSec Hub、Sigma、Falco、SecLists 的偵測內容，見 THIRD_PARTY_NOTICES.md。命中紀錄新增 source 欄位。

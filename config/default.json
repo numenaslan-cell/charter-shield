@@ -311,6 +311,64 @@
         ".sh"
       ],
       "allow_dirs": []
+    },
+    "ultra_slow": {
+      "enabled": true,
+      "window": 604800,
+      "min_failures": 10,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "forged_ua": {
+      "enabled": true,
+      "claims": [],
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "no_backoff": {
+      "enabled": true,
+      "window": 600,
+      "min_retries": 10,
+      "grace_seconds": 5,
+      "action": "log",
+      "propose": ""
+    },
+    "robots": {
+      "enabled": true,
+      "disallow": [],
+      "window": 600,
+      "min_hits": 3,
+      "action": "log",
+      "propose": ""
+    },
+    "bad_protocol": {
+      "enabled": true,
+      "window": 300,
+      "min_hits": 5,
+      "action": "log",
+      "propose": ""
+    },
+    "admin_probe": {
+      "enabled": true,
+      "window": 600,
+      "min_hits": 5,
+      "action": "log",
+      "propose": ""
+    },
+    "trap_path": {
+      "enabled": true,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "honey_account": {
+      "enabled": true,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "honey_cred": {
+      "enabled": true,
+      "action": "temp_ban",
+      "propose": ""
     }
   },
   "host": {
@@ -320,5 +378,41 @@
     "web_roots": [
       "/var/www"
     ]
+  },
+  "lights": {
+    "enabled": true,
+    "enforce_masks": true,
+    "max_ban_seconds": 86400,
+    "link_window_seconds": 600
+  },
+  "hooks": {
+    "fail_mode": "open",
+    "http_listen": "127.0.0.1:8899",
+    "admin_prefixes": [
+      "/admin"
+    ],
+    "login_prefixes": [
+      "/login"
+    ],
+    "require_mfa_for_admin": false
+  },
+  "deception": {
+    "enabled": true,
+    "trap_paths": [
+      "/.shield-trap/",
+      "/internal-backup-7f3a/"
+    ],
+    "honey_accounts": [
+      "svc_backup_adm"
+    ],
+    "bait_path": "/internal-backup-7f3a/config.ini",
+    "tarpit": false,
+    "tarpit_max_lit": 4,
+    "tarpit_seconds": 3,
+    "tarpit_max_concurrent": 20
+  },
+  "egress": {
+    "block_dns": true,
+    "allow_loopback": true
   }
 }

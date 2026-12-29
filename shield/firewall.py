@@ -114,6 +114,86 @@ class Nft:
         return out
 
 
+EGRESS = "agent_shield_egress"
+
+
+class Egress:
+    """網頁服務帳號預設禁止連外（改寫自 Messiahs gate/egress.sh）。獨立規則表，daemon 停止後仍有效。"""
+    def __init__(self, cfg):
+        self.c = cfg["egress"]
+
+    def ruleset(self, pol):
+        L = [f"table inet {EGRESS}", f"delete table inet {EGRESS}", f"table inet {EGRESS} {{",
+             " chain out { type filter hook output priority -4; policy accept;"]
+        for uid, allow in sorted(pol.items()):
+            m = f"  meta skuid {int(uid)} ct direction original"
+            if self.c["block_dns"]:
+                L.append(f"  meta skuid {int(uid)} meta l4proto {{ tcp, udp }} th dport {{ 53, 137, 853, 953, 5353, 5355 }} reject")
+                L.append(f"  meta skuid {int(uid)} ip daddr {{ 127.0.0.53, 127.0.0.54 }} reject")
+            if self.c["allow_loopback"]:
+                L.append(f'  meta skuid {int(uid)} oif "lo" accept')
+            for a in sorted(allow):
+                L.append(f"{m} {'ip6' if ':' in a else 'ip'} daddr {_net(a)} accept")
+            L.append(f'{m} counter reject comment "shield-egress-{int(uid)}"')
+        return "\n".join(L + [" }", "}"]) + "\n"
+
+    # systemd-resolved 會用自己的帳號代查名稱，nft 擋不到，另以 ACL 與 D-Bus 政策限制
+    SOCKS = "/run/systemd/resolve/io.systemd.*"
+    DROPIN = "/etc/systemd/system/systemd-resolved.service.d/agent-shield-egress.conf"
+    DBUS = "/etc/dbus-1/system.d/agent-shield-egress.conf"
+
+    def _sh(self, *c):
+        return subprocess.run(c, capture_output=True, text=True, timeout=30)
+
+    def resolver(self, uids):
+        import glob, os, re
+        old = set()
+        if os.path.exists(self.DROPIN):
+            old = set(re.findall(r"u:(\d+):", open(self.DROPIN).read()))
+        new = {str(int(u)) for u in uids} if self.c["block_dns"] else set()
+        socks = glob.glob(self.SOCKS)
+        if new and socks and self._sh("sh", "-c", "command -v setfacl").returncode:
+            raise RuntimeError("需要 setfacl 才能擋住 systemd-resolved 代查（或把 egress.block_dns 設為 false）")
+        for s in socks:
+            for u in old - new:
+                self._sh("setfacl", "-x", f"u:{u}", s)
+            for u in new:
+                if self._sh("setfacl", "-m", f"u:{u}:---", s).returncode:
+                    raise RuntimeError("setfacl 失敗：" + s)
+        if old == new and (not new or os.path.exists(self.DBUS)):
+            return
+        if new:
+            spec = ",".join(f"u:{u}:---" for u in sorted(new))
+            os.makedirs(os.path.dirname(self.DROPIN), exist_ok=True)
+            files = {self.DROPIN: f"[Service]\nExecStartPost=+/bin/sh -c 'for s in {self.SOCKS}; do [ -S \"$s\" ] && setfacl -m {spec} \"$s\"; done; true'\n",
+                     self.DBUS: '<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n<busconfig>\n'
+                     + "".join(f'<policy user="{u}"><deny send_destination="org.freedesktop.resolve1"/></policy>\n' for u in sorted(new)) + "</busconfig>\n"}
+            for f, t in files.items():
+                with open(f, "w") as fh:
+                    fh.write(t)
+                os.chmod(f, 0o644)
+        else:
+            for f in (self.DROPIN, self.DBUS):
+                if os.path.exists(f):
+                    os.unlink(f)
+        self._sh("systemctl", "daemon-reload")
+        self._sh("systemctl", "reload", "dbus")
+
+    def apply(self, pol):
+        self.resolver(pol.keys())
+        if not pol:
+            if self.exists():
+                Nft.run(self, f"delete table inet {EGRESS}\n")
+            return
+        Nft.run(self, self.ruleset(pol))
+
+    def exists(self):
+        return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True).returncode == 0
+
+    def listing(self):
+        return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True, text=True).stdout
+
+
 class NullFirewall:
     """monitor 模式與單元測試用：只記在記憶體。"""
     def __init__(self, cfg=None):
@@ -125,3 +205,4 @@ class NullFirewall:
     def remove(self, kind, x): return self.sets[kind].pop(_net(x) if kind == "perm" else x, None) is not None
     def cut(self, uid): self.sets["cut"][uid] = True
     def uncut(self, uid): return self.sets["cut"].pop(uid, None) is not None
+    def apply(self, pol): self.pol = {k: set(v) for k, v in pol.items()}

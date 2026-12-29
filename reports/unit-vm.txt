@@ -31,8 +31,21 @@ test_sensitive (test_v02.V2.test_sensitive) ... ok
 test_slow (test_v02.V2.test_slow) ... ok
 test_ssh_fwd (test_v02.V2.test_ssh_fwd) ... ok
 test_sync_gate (test_v02.V2.test_sync_gate) ... ok
+test_bits (test_v03.V3.test_bits) ... ok
+test_detect (test_v03.V3.test_detect) ... ok
+test_device (test_v03.V3.test_device) ... ok
+test_doubling (test_v03.V3.test_doubling) ... ok
+test_egress (test_v03.V3.test_egress) ... ok
+test_hooks (test_v03.V3.test_hooks) ... ok
+test_http (test_v03.V3.test_http) ... ok
+test_masks_and_waive (test_v03.V3.test_masks_and_waive) ... ok
+test_one_per_event (test_v03.V3.test_one_per_event) ... ok
+test_pam_fallback (test_v03.V3.test_pam_fallback) ... ok
+test_purge (test_v03.V3.test_purge) ... ok
+test_quarantine (test_v03.V3.test_quarantine) ... ok
+test_recidivism (test_v03.V3.test_recidivism) ... ok
 
 ----------------------------------------------------------------------
-Ran 33 tests in 1.669s
+Ran 46 tests in 3.433s
 
 OK

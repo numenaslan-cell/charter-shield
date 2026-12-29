@@ -1,0 +1,103 @@
+
+===== Agent Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 15 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2
+PASS HMAC 紀錄鏈完整（1 筆）
+PASS agent-shield 服務執行中
+PASS nft 規則表 inet agent_shield 存在
+PASS 事件來源：sshd:journald, web:/var/log/nginx/access.log, syn-capture, proc:netlink, files, outbound:nft
+DOCTOR SUMMARY pass=10 warn=0 fail=0
+ 
+PASS install 
+PASS simulator refuses outside namespace 
+== monitor mode ==
+PASS monitor: detected, not blocked {"sent": 8, "delivered": 8, "blocked": false, "seconds": 0.5}
+PASS monitor: recorded as monitor 
+== enforce mode ==
+===== Agent Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 15 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+PASS HMAC 紀錄鏈完整（7 筆）
+PASS agent-shield 服務執行中
+PASS nft 規則表 inet agent_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, hook:/run/ashield-lab/hook.jsonl, syn-capture, proc:netlink, files, outbound:nft, hook:socket
+DOCTOR SUMMARY pass=10 warn=0 fail=0
+
+PASS doctor 
+MEASURE sources ["sshd:journald", "web:/run/ashield-lab/access.log", "hook:/run/ashield-lab/hook.jsonl", "syn-capture", "proc:netlink", "files", "outbound:nft", "hook:socket"]
+PASS ARTEX user agent blocked {"sent": 4, "delivered": 1, "blocked": true, "seconds": 5.4}
+PASS ARTEX placeholder path blocked {"sent": 4, "delivered": 1, "blocked": true, "seconds": 5.4}
+PASS sensitive files blocked {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
+PASS web spray blocked {"sent": 8, "delivered": 5, "blocked": true, "seconds": 6.0}
+PASS brute force blocked before lockout {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
+PASS account not locked (lockout=5) {"attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS three typos only get a short hold {"seconds_left": 110}
+PASS ssh spray blocked {"sent": 7, "delivered": 5, "blocked": true, "seconds": 23.0}
+PASS ssh brute force blocked {"sent": 5, "delivered": 3, "blocked": true, "seconds": 18.0}
+PASS port scan blocked {"sent": 20, "delivered": 17, "blocked": true, "seconds": 1.9}
+PASS 404 burst blocked {"sent": 29, "delivered": 26, "blocked": true, "seconds": 7.5}
+PASS probe paths blocked {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
+PASS file-based login hook 
+PASS nft timeout present 
+PASS bystander unaffected 
+PASS allowlisted admin never banned {"sent": 30, "delivered": 30, "blocked": false, "seconds": 0.3}
+PASS manual ban of admin refused 
+PASS subnet covering admin refused 
+PASS locking root refused 
+PASS unban restores access 
+PASS tempo_fast detected (heuristic) 
+MEASURE parallel connections without limit {"sent": 40, "delivered": 40}
+PASS rate limit drops excess connections {"sent": 40, "delivered": 8}
+PASS tempo_regular detected, log only 
+PASS irregular human-like traffic not flagged 
+PASS sync: unpaced spray stopped at threshold {"sent": 8, "delivered": 5, "blocked": true, "seconds": 24.4}
+PASS sync: unpaced brute stopped, account safe, site still reachable {"sent": 6, "delivered": 3, "blocked": true, "seconds": 0.2, "attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS sync: botnet on one account limited by account guard {"attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS distributed spray detected and sources banned {"delivered": 16, "blocked_sources": 5, "sources": 5}
+PASS subnet block proposed, not executed 
+PASS wrong confirm string denied 
+PASS interactive approve blocks subnet "b34c7 203.0.113.0/24」，其他都算拒絕：已執行 block_subnet 203.0.113.0/24"
+PASS approved block survives restart 
+PASS unban subnet 
+PASS deny leaves host reachable 
+PASS approved perm ban works 
+PASS success after attack proposes lock {"result": null}
+PASS approved lock applied 
+PASS unlock restores 
+PASS www-data shell detected, not killed 
+PASS approved kill works 
+PASS host-tunnel detected 
+PASS host-sshr detected 
+PASS child shell of web server under another account "Falco 'Web Server Spawned Shell' / 'Suspicious Child Process', The Falco Authors (Apache-2.0, modified)"
+PASS shell with stdio on TCP detected 
+PASS renamed frp client detected 
+PASS www-data outbound detected 
+PASS approved egress cut blocks outbound 
+PASS inbound web still served during cut 
+PASS egress restored 
+PASS new script in web root detected 
+PASS non-root cannot use control socket 
+== limits (measured, not pass/fail) ==
+MEASURE botnet: 200 sources x 1 attempt {"delivered": 200, "blocked_sources": 0, "sources": 200, "campaign_detected": true, "auto_bans": 0, "subnet_proposals": 2}
+MEASURE sync botnet: 100 sources, 50 accounts x 6 rounds {"delivered": 114, "blocked_sources": 100, "sources": 100, "attempts": 114, "users": 50, "max": 3, "locked": 0}
+MEASURE unthrottled spray overshoot {"sent": 12, "delivered": 9, "blocked": true, "seconds": 4.7}
+MEASURE unthrottled brute overshoot {"sent": 10, "delivered": 7, "blocked": true, "seconds": 4.6, "attempts": 7, "users": 1, "max": 7, "locked": 1}
+MEASURE short-lived 'sh -c true' as www-data detected {"ran": 20, "detected": 20}
+== integrity ==
+OK 372 筆紀錄驗證通過 head=372:2adf74a321e437163b0338893316a3caad3f427853acef335ba3217071ee9dda
+
+PASS verify-log 
+PASS tampered log rejected 
+PASS tampered constitution -> monitor + doctor fail 
+PASS restored 
+PASS Messiahs aigate_egress untouched 
+OK 376 筆紀錄驗證通過 head=376:6b963454f5de024dd617f3218470b39bea305f498747907e78973391d501adbe
+E2E SUMMARY pass=61 fail=0

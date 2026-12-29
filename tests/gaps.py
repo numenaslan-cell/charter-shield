@@ -69,3 +69,7 @@ for day in range(3):
     ev += [(day * 86400 + k * 20, S, "bob", False) for k in range(2)] + [(day * 86400 + 60, S, "bob", True)]
 show("每天打錯 2 次後登入成功，連續 3 天", run("auth", ev), 9)
 show("健康檢查每 1 秒一次", run("web", [(float(i), S, "/health", 200, True) for i in range(300)]), 300)
+print("--- 0.3.0 新增情境 ---")
+show("單一帳號猜密碼，每 7200 秒一次", run("auth", [(i * 7200, S, "bob", False) for i in range(20)]), 20)
+show("單一帳號猜密碼，每 72000 秒一次", run("auth", [(i * 72000, S, "bob", False) for i in range(20)]), 20)
+show("誤判檢查：存錯密碼的用戶端每小時失敗 1 次且從未成功", run("auth", [(i * 3600, S, "bob", False) for i in range(24)]), 24)

@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -IB
+"""pam_exec 輔助程式。用法：agent-shield-pam check|fail|ok
+check 在驗證密碼之前詢問憲盾；fail / ok 同步回報結果。不讀取密碼。"""
+import json, os, socket, sys
+
+SOCK = "/run/agent-shield/hook.sock"
+CONF = "/etc/agent-shield/config.json"
+
+
+def fallback():
+    try:
+        with open(CONF) as f:
+            return 1 if json.load(f).get("hooks", {}).get("fail_mode") == "closed" else 0
+    except (OSError, ValueError, AttributeError):
+        return 0
+
+
+def ask(msg):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(3)
+    try:
+        s.connect(SOCK)
+        s.sendall((json.dumps(msg) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            d = s.recv(4096)
+            if not d:
+                raise OSError("no reply")
+            buf += d
+        return json.loads(buf)
+    finally:
+        s.close()
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    ip, user = os.environ.get("PAM_RHOST", ""), os.environ.get("PAM_USER", "")
+    if what not in ("check", "fail", "ok"):
+        return 1
+    if not ip:
+        return 0
+    msg = {"ip": ip, "user": user[:128], "service": "ssh", "op": "check" if what == "check" else "report", "success": what == "ok"}
+    try:
+        r = ask(msg)
+    except (OSError, ValueError):
+        return fallback() if what == "check" else 0
+    if what == "check":
+        return 0 if r.get("allow") is True else 1
+    return 0
+
+
+sys.exit(main())

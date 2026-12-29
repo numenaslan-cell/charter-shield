@@ -1,0 +1,19 @@
+drop counter before: ['ip saddr @ban4 counter packets 0 bytes 0 drop']
+table inet agent_shield {
+	set ban4 {
+		type ipv4_addr
+		flags timeout
+		elements = { 198.51.100.21 timeout 15m expires 14m58s840ms,
+			     198.51.100.52 timeout 11m50s expires 11m44s856ms,
+			     198.51.100.54 timeout 11m54s expires 11m48s892ms,
+			     198.51.100.60 timeout 7h58m1s expires 7h57m55s928ms }
+	}
+}
+
+simulator: {"tried": 1, "answered": 0, "midstream_timeouts": 1} after 20.7 s
+drop counter after: ['ip saddr @ban4 counter packets 15 bytes 10720 drop']
+pam count: []
+hook processes: none
+{"n": 298, "time": "2026-12-29T22:38:32.819842+00:00", "event": "detection", "prev": "9734b292617ab83121cadc988517e77b5415ad34d0e69ab1f0c863323d79446f", "data": {"mode": "enforce", "rule": "spray_single", "reason": "密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次", "evidence": {"users": 5, "failures": 5, "service": "web", "sample": ["r0", "r1", "r2", "r3", "r4"], "median_gap": 0.0}, "ts": 1798583912.8087811, "src": "198.51.100.21", "action": "temp_ban", "proposals": []}, "mac": "5c024b5f4e06e94e522f889462a9648da845d81f2cf21210248b0f705780a32c"}
+{"n": 299, "time": "2026-12-29T22:38:32.879229+00:00", "event": "executed", "prev": "5c024b5f4e06e94e522f889462a9648da845d81f2cf21210248b0f705780a32c", "data": {"action": "temp_ban", "target": "198.51.100.21", "ref": 298, "mode": "enforce", "by": "auto", "at": 1798583912.8334813, "until": 1798584812.8334813, "seconds": 900}, "mac": "9d9d898759cc75ad5a8dd8034b96f2c1c8a090d8ef432c36f7b54dc670d21557"}
+{"n": 300, "time": "2026-12-29T22:38:32.893272+00:00", "event": "violation", "prev": "9d9d898759cc75ad5a8dd8034b96f2c1c8a090d8ef432c36f7b54dc670d21557", "data": {"subject": "198.51.100.21", "bit": 5, "rule": "spray_single", "ref": 298, "reason": "密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次", "v": 47}, "mac": "fecb266a4f123c4b0fcf3ddf71e459fe2ac9943d0caaf022e7313e5a2ce8495a"}

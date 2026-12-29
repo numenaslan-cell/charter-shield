@@ -38,11 +38,14 @@ PY
   else
     echo "沿用既有的 /etc/agent-shield/config.json"
   fi
-  rm -rf "$DST"; install -d -m 755 "$DST" "$DST/shield" "$DST/config" "$DST/deploy"
+  # 升級時保留舊的 PAM 輔助程式到新檔就位，避免空窗
+  if [ -d "$DST" ]; then find "$DST" -type f ! -name agent-shield-pam -delete; fi
+  install -d -m 755 "$DST" "$DST/shield" "$DST/config" "$DST/deploy"
   install -m 644 "$SRC"/shield/*.py "$DST/shield/"
   install -m 644 "$SRC/config/default.json" "$DST/config/"
-  install -m 644 "$SRC/deploy/agent-shield.service" "$DST/deploy/"
-  install -m 644 "$SRC/CONSTITUTION.md" "$SRC/install.sh" "$DST/"
+  install -m 644 "$SRC"/deploy/* "$DST/deploy/"
+  chmod 755 "$DST/deploy/agent-shield-pam"
+  install -m 644 "$SRC/CONSTITUTION.md" "$SRC/APPENDIX-6BIT.md" "$SRC/install.sh" "$DST/"
   sha256sum "$DST/CONSTITUTION.md" | cut -d' ' -f1 > /etc/agent-shield/constitution.sha256
   chmod 600 /etc/agent-shield/constitution.sha256
   cat > /usr/local/bin/agent-shield <<'EOF'
@@ -53,17 +56,20 @@ from shield.cli import main
 sys.exit(main())
 EOF
   chmod 755 /usr/local/bin/agent-shield
-  install -m 644 "$SRC/deploy/agent-shield.service" /etc/systemd/system/
+  install -m 644 "$SRC/deploy/agent-shield.service" "$SRC/deploy/agent-shield-egress.service" /etc/systemd/system/
   systemctl daemon-reload
-  systemctl enable agent-shield >/dev/null 2>&1
+  systemctl enable agent-shield agent-shield-egress >/dev/null 2>&1
   systemctl restart agent-shield
   for i in $(seq 1 30); do [ -S /run/agent-shield/ctl.sock ] && break; sleep 1; done
   /usr/local/bin/agent-shield doctor
   ;;
 uninstall)
-  systemctl disable --now agent-shield 2>/dev/null || true
+  if grep -qs agent-shield-pam /etc/pam.d/*; then echo "請先從 /etc/pam.d/ 移除憲盾的 PAM 設定，否則會無法登入" >&2; exit 1; fi
+  systemctl disable --now agent-shield agent-shield-egress 2>/dev/null || true
   nft delete table inet agent_shield 2>/dev/null || true
-  rm -rf "$DST" /usr/local/bin/agent-shield /etc/systemd/system/agent-shield.service
+  (cd "$DST" && python3 -B -c 'from shield import config; from shield.firewall import Egress; Egress(config.defaults()).apply({})') 2>/dev/null || true
+  nft delete table inet agent_shield_egress 2>/dev/null || true
+  rm -rf "$DST" /usr/local/bin/agent-shield /etc/systemd/system/agent-shield.service /etc/systemd/system/agent-shield-egress.service
   systemctl daemon-reload
   echo "已移除。設定與紀錄保留在 /etc/agent-shield 與 /var/lib/agent-shield。已鎖定的帳號請先用 unban 解除。"
   ;;

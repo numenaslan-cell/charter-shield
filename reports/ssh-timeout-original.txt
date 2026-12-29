@@ -1,0 +1,41 @@
+# audit log of the run that timed out
+{"n": 1, "time": "2026-12-29T22:05:26.119565+00:00", "event": "started", "prev": "", "data": {"version": "0.3.0", "mode": "enforce", "sources": ["sshd:journald", "web:/var/log/nginx/access.log", "syn-capture", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"], "integrity_errors": [], "constitution": "80e1a81a88ce57aa2bfbaa93283443abf6a76a56a547f548a2accac77ade3078", "config": "97e45b2a0dc09f912f7959c97ef3f8f91dc7bf9dc9790dc87748759e1c226589"}, "mac": "a880f77c183daed458ea110df1c51eea844f1a6c1281dcd6c5ba3316cd40f8c9"}
+{"n": 2, "time": "2026-12-29T22:05:28.422164+00:00", "event": "stopped", "prev": "a880f77c183daed458ea110df1c51eea844f1a6c1281dcd6c5ba3316cd40f8c9", "data": {}, "mac": "8ee9a9a3b95c95a2317da0d9c513911f4832e7cdc3994b0183c2a4398b5276ca"}
+{"n": 3, "time": "2026-12-29T22:05:30.223490+00:00", "event": "started", "prev": "8ee9a9a3b95c95a2317da0d9c513911f4832e7cdc3994b0183c2a4398b5276ca", "data": {"version": "0.3.0", "mode": "enforce", "sources": ["sshd:journald", "web:/run/ashield-lab/access.log", "syn-capture", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"], "integrity_errors": [], "constitution": "80e1a81a88ce57aa2bfbaa93283443abf6a76a56a547f548a2accac77ade3078", "config": "037ad06e34cb7caf677cb71820103acb2b7faf50e18390f45c71ddb8cf05ae37"}, "mac": "6ab20ca2a8e8fe8b1cff600a90e495156ee1e7cbed61a165c16902a5fc4839d1"}
+{"n": 4, "time": "2026-12-29T22:05:46.941604+00:00", "event": "started", "prev": "6ab20ca2a8e8fe8b1cff600a90e495156ee1e7cbed61a165c16902a5fc4839d1", "data": {"version": "0.3.0", "mode": "enforce", "sources": ["sshd:journald", "web:/run/ashield-lab/access.log", "syn-capture", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"], "integrity_errors": [], "constitution": "80e1a81a88ce57aa2bfbaa93283443abf6a76a56a547f548a2accac77ade3078", "config": "037ad06e34cb7caf677cb71820103acb2b7faf50e18390f45c71ddb8cf05ae37"}, "mac": "acc80c8e06bc28078081fa6b03dfebf51bf4059c10ac77df9ed7a596b5c2c582"}
+{"n": 5, "time": "2026-12-29T22:06:09.976354+00:00", "event": "detection", "prev": "acc80c8e06bc28078081fa6b03dfebf51bf4059c10ac77df9ed7a596b5c2c582", "data": {"mode": "enforce", "rule": "spray_single", "reason": "密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次", "evidence": {"users": 5, "failures": 5, "service": "ssh", "sample": ["lab10", "lab11", "lab12", "lab13", "lab14"], "median_gap": 4.206}, "ts": 1798581969.636092, "src": "198.51.100.20", "action": "temp_ban", "proposals": []}, "mac": "5becf8d66c69449bc51250ea607fdc1b58e7fe8c192a6eba246060d446c800e0"}
+{"n": 6, "time": "2026-12-29T22:06:10.032097+00:00", "event": "executed", "prev": "5becf8d66c69449bc51250ea607fdc1b58e7fe8c192a6eba246060d446c800e0", "data": {"action": "temp_ban", "target": "198.51.100.20", "ref": 5, "mode": "enforce", "by": "auto", "at": 1798581969.9857368, "until": 1798582869.9857368, "seconds": 900}, "mac": "885cdf061e6e7f3035697b1d5feaf0267f88f7c29ec6a6d8a3b3c377bf2b9443"}
+{"n": 7, "time": "2026-12-29T22:06:10.044283+00:00", "event": "violation", "prev": "885cdf061e6e7f3035697b1d5feaf0267f88f7c29ec6a6d8a3b3c377bf2b9443", "data": {"subject": "198.51.100.20", "bit": 5, "rule": "spray_single", "ref": 5, "reason": "密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次", "v": 47}, "mac": "4044ff21a3660317758214e4b9ce2b665109c6ce0bdda16b50fe0b4702aaa5c4"}
+{"n": 8, "time": "2026-12-29T22:13:04.555804+00:00", "event": "stopped", "prev": "4044ff21a3660317758214e4b9ce2b665109c6ce0bdda16b50fe0b4702aaa5c4", "data": {}, "mac": "eb0c982391083c97cef5bdbf7f0d60111a912fcac3cb32c3762e44cfa06da308"}
+# sshd journal
+2026-12-29T22:05:51+00:00 messiahs-demo unix_chkpwd[6700]: password check failed for user (lab10)
+2026-12-29T22:05:51+00:00 messiahs-demo sshd-session[6696]: pam_unix(ashield-base:auth): authentication failure; logname=root uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=lab10
+2026-12-29T22:05:53+00:00 messiahs-demo sshd-session[6696]: Failed password for lab10 from 198.51.100.20 port 41969 ssh2
+2026-12-29T22:05:55+00:00 messiahs-demo sshd-session[6696]: Connection closed by authenticating user lab10 198.51.100.20 port 41969 [preauth]
+2026-12-29T22:05:56+00:00 messiahs-demo unix_chkpwd[6714]: password check failed for user (lab11)
+2026-12-29T22:05:56+00:00 messiahs-demo sshd-session[6710]: pam_unix(ashield-base:auth): authentication failure; logname=root uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=lab11
+2026-12-29T22:05:58+00:00 messiahs-demo sshd-session[6710]: Failed password for lab11 from 198.51.100.20 port 46335 ssh2
+2026-12-29T22:05:59+00:00 messiahs-demo sshd-session[6710]: Connection closed by authenticating user lab11 198.51.100.20 port 46335 [preauth]
+2026-12-29T22:06:00+00:00 messiahs-demo unix_chkpwd[6730]: password check failed for user (lab12)
+2026-12-29T22:06:00+00:00 messiahs-demo sshd-session[6726]: pam_unix(ashield-base:auth): authentication failure; logname=root uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=lab12
+2026-12-29T22:06:02+00:00 messiahs-demo sshd-session[6726]: Failed password for lab12 from 198.51.100.20 port 37847 ssh2
+2026-12-29T22:06:02+00:00 messiahs-demo sshd-session[6726]: Connection closed by authenticating user lab12 198.51.100.20 port 37847 [preauth]
+2026-12-29T22:06:03+00:00 messiahs-demo unix_chkpwd[6746]: password check failed for user (lab13)
+2026-12-29T22:06:03+00:00 messiahs-demo sshd-session[6740]: pam_unix(ashield-base:auth): authentication failure; logname=root uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=lab13
+2026-12-29T22:06:05+00:00 messiahs-demo sshd-session[6740]: Failed password for lab13 from 198.51.100.20 port 41953 ssh2
+2026-12-29T22:06:06+00:00 messiahs-demo sshd-session[6740]: Connection closed by authenticating user lab13 198.51.100.20 port 41953 [preauth]
+2026-12-29T22:06:07+00:00 messiahs-demo unix_chkpwd[6758]: password check failed for user (lab14)
+2026-12-29T22:06:07+00:00 messiahs-demo sshd-session[6752]: pam_unix(ashield-base:auth): authentication failure; logname=root uid=0 euid=0 tty=ssh ruser= rhost=198.51.100.20  user=lab14
+2026-12-29T22:06:09+00:00 messiahs-demo sshd-session[6752]: Failed password for lab14 from 198.51.100.20 port 45355 ssh2
+2026-12-29T22:06:09+00:00 messiahs-demo sshd-session[6752]: Connection closed by authenticating user lab14 198.51.100.20 port 45355 [preauth]
+2026-12-29T22:08:13+00:00 messiahs-demo sshd[6428]: Timeout before authentication for connection from 198.51.100.20 to 192.0.2.1, pid = 6768
+# /etc/pam.d/ashield-base (port 2223)
+auth optional pam_exec.so quiet /srv/ashield-lab/pamcount
+@include common-auth
+# PAM counter observed right after the timeout (copied from the terminal):
+198.51.100.20 lab10
+198.51.100.20 lab11
+198.51.100.20 lab12
+198.51.100.20 lab13
+198.51.100.20 lab14
+# Timed-out attempt: lab15 on port 2223. The nft set of that run was not captured; see the reproduction in e2e-v0.3.0.txt.

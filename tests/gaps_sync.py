@@ -26,7 +26,6 @@ for name, users in (("輪流打 100 個帳號", 100), ("打同一帳號", 1)):
             if g.login_check(ip, u)[0]:
                 passed += 1; per[u] = per.get(u, 0) + 1
                 g.login_done(ip, u, False, False)
-                for x in det.auth(now[0], ip, u, False, "web", sync=True):
-                    g.handle(x)
+                g.handle_all(det.auth(now[0], ip, u, False, "web", sync=True))
         print(f"同步掛勾，殭屍網路 500 次、每次不同 IP、{name}：放行 {passed} 次｜單一帳號最多 {max(per.values())} 次")
         log.close()

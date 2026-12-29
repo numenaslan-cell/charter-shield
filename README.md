@@ -1,4 +1,4 @@
-# 憲盾 Charter Shield v0.2.0 原型
+# 憲盾 Charter Shield v0.3.0 原型
 
 （程式與資料夾名稱暫用 Agent Shield）
 
@@ -22,12 +22,16 @@ TCP SYN 擷取 ────────────┤                       └
 | 檔案 | 用途 |
 |---|---|
 | CONSTITUTION.md | 守門規約與程式雜湊表 |
+| APPENDIX-6BIT.md | 六位元附則（改寫自 Messiahs 附則，© 2026 陳嗣傑） |
+| shield/lights.py | 燈號、遮罩、累犯、加倍 |
+| shield/hooks.py | auth_request 服務與誘餌內容 |
+| deploy/ | PAM 輔助程式、nginx 片段、systemd 單元 |
 | config/default.json | 預設門檻與處置 |
 | shield/collect.py | 事件來源 |
 | shield/detect.py | 偵測規則 |
 | shield/signatures.py | 外部偵測特徵與出處 |
 | shield/gate.py | 分級處置與審批 |
-| shield/firewall.py | nftables（只用 `inet agent_shield`） |
+| shield/firewall.py | nftables（只用 `inet agent_shield` 與 `inet agent_shield_egress`） |
 | shield/auditlog.py | HMAC 紀錄 |
 | shield/daemon.py, cli.py | 常駐程式與指令 |
 | sim/ | 測試環境與無害模擬器 |
@@ -55,7 +59,11 @@ agent-shield events [-n 20] [--event detection]
 agent-shield approve <id> [--confirm "批准 <id> <目標>"]
 agent-shield deny <id>
 agent-shield unban <IP|網段|帳號>
-agent-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egress> <目標>
+agent-shield lights <IP|acct:帳號> [--json]
+agent-shield waive <IP|acct:帳號> <all|bit1..bit6|紀錄編號> --reason "理由"
+agent-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egress|purge> <目標>
+agent-shield request <egress_on|egress_off> <帳號>
+agent-shield request <egress_allow|egress_deny> <帳號>,<IP或網段>
 agent-shield report-login <ip> <user> <ok|fail> [--service web]
 ```
 
@@ -84,9 +92,18 @@ agent-shield report-login <ip> <user> <ok|fail> [--service web]
 | web_spawn | 網頁帳號或網頁服務的子程序啟動 shell 或常見工具 | 記錄 | 終止程序、切斷對外連線 |
 | web_outbound | 網頁帳號主動連往非本機位址 | 記錄 | 切斷對外連線 |
 | tunnel | ssh -R、通道工具名稱、frp/nps 參數、命令列中的通道網域（ssh -L/-D 一般只記錄） | 記錄 | 終止程序 |
+| ultra_slow | 7 天內累積失敗 ≥10 次、跨度超過 3 小時且未成功登入（計數跨重啟保存） | 暫時封鎖 | |
+| forged_ua | 自稱 claims 裡的爬蟲但不在其網段（預設空） | 暫時封鎖 | |
+| no_backoff | 被掛勾擋下 5 秒後，600 秒內仍重試 ≥10 次 | 記錄 | |
+| robots | 600 秒內存取 disallow 路徑 ≥3 次（預設空） | 記錄 | |
+| bad_protocol | 300 秒內 ≥5 個格式錯誤的請求 | 記錄 | |
+| admin_probe | 600 秒內管理區 401/403 ≥5 次 | 記錄 | |
+| trap_path | 碰到陷阱路徑 1 次 | 暫時封鎖（誘餌檔只記錄） | |
+| honey_account | 嘗試登入誘餌帳號 1 次 | 暫時封鎖 | |
+| honey_cred | 使用誘餌憑證 1 次 | 暫時封鎖 | 永久封鎖 |
 | webshell_file | 網站目錄新增腳本副檔名的檔案（每 30 秒比對） | 記錄 | 切斷對外連線 |
 
-暫時封鎖 900 秒；限速為每秒 5 條新連線（突發 10），持續 600 秒。同一 IP 24 小時內被封 3 次會提出永久封鎖。每分鐘最多自動封 60 個 IP。待審請求 1 小時後失效。
+暫時封鎖 900 秒 × 2^(先前未豁免違規數)，上限 86400 秒；限速為每秒 5 條新連線（突發 10），持續 600 秒。同一 IP 24 小時內被封 3 次會提出永久封鎖。每分鐘最多自動封 60 個 IP。待審請求 1 小時後失效。
 
 ## 串接
 
@@ -94,6 +111,48 @@ agent-shield report-login <ip> <user> <ok|fail> [--service web]
 - 同步掛勾（建議）：驗證密碼前送 `{"op":"check","ip":"...","user":"..."}`，讀回 `{"allow":false,"reason":"..."}` 就拒絕；驗證後送 `{"op":"report","ip":"...","user":"...","success":false}` 並等回覆。範例見 sim/loginapp.py。
 - 毫秒精度：在 nginx 的 log_format 最後加上 ` msec=$msec`。沒有的話，平均間隔不到 2 秒的節奏不判斷。
 - 網站在 CDN 或反向代理後面時，本版不支援（會把代理的 IP 當成來源）。
+
+- 裝置權杖：check 與 report 可附 `device`（應用程式發給已登入裝置的隨機值，至少 16 字元）。曾成功登入的裝置換 IP 後仍可通過帳號保護。只保存雜湊。
+- 撤銷清單：`{"op":"revocations","ip":"127.0.0.1","user":""}` 回傳已批准清理的來源與帳號，由應用程式撤銷自己的工作階段與權杖。
+
+## 六位元燈號
+
+完整規則見 APPENDIX-6BIT.md。每個來源從 V=63 開始。
+
+| 區域 | 必需位 | 遮罩 |
+|---|---|---|
+| web | 4 | 8 |
+| login | 1、4 | 9 |
+| admin | 4、6（另需當下已驗證） | 40 |
+
+注意：燈號不會過期。誤判的來源即使暫時封鎖到期，掛勾仍會擋到管理者 waive 為止。waive 不會解除既有封鎖，需另用 unban。可設 `lights.enforce_masks=false` 只記錄不執行遮罩。
+
+## PAM 與 nginx 掛勾
+
+安裝程式不會自動改 PAM 或 nginx。
+
+- SSH：依 `deploy/pam-sshd.snippet` 修改 `/etc/pam.d/sshd`，保留一條已登入的連線測試。只涵蓋密碼驗證；金鑰登入不經過這段。移除憲盾前要先還原。
+- nginx：把 `deploy/nginx-shield-failopen.conf` 或 `failclosed.conf` 放進 server 區塊，`shield-trap.conf` 放到 `/etc/nginx/snippets/`。服務只聽 127.0.0.1:8899。nginx 看不到 POST 內容，所以帳號層級的保護仍需應用程式呼叫同步掛勾。
+- `hooks.fail_mode`：預設 `open`（憲盾停止時放行，doctor 會警告），可改 `closed`。nginx 的行為由選用的片段決定，兩邊要一致。管理區片段一律 fail-closed。
+
+## 連外允許清單
+
+改寫自 Messiahs gate/egress.sh。預設關閉，每個變更都要審批：
+
+```
+agent-shield request egress_on www-data
+agent-shield approve <id>
+agent-shield request egress_allow www-data,203.0.113.10
+```
+
+啟用後該帳號只能連往清單內的位址與本機回送位址，回應外部連入不受影響。DNS 一律擋下，有 systemd-resolved 時需要 `acl` 套件。政策存在 HMAC 紀錄裡，daemon 停止後仍有效，開機時由 agent-shield-egress.service 還原。允許清單只接受 IP 或網段。
+
+## 誘餌
+
+- 陷阱路徑 `deception.trap_paths`，隱藏連結範例 `deploy/hidden-link.html`。請把這些路徑加進 robots.txt 的 Disallow，以免誤傷守規矩的爬蟲。
+- 誘餌帳號 `deception.honey_accounts`。本機真實存在的帳號會被排除；網頁應用程式裡若有同名帳號，憲盾無從得知，請自行確認。
+- 誘餌憑證在 `deception.bait_path`，每台主機隨機產生。讀取誘餌檔只熄位4、不立即在防火牆封鎖，讓對方有機會拿來使用。
+- 慢速回應 `deception.tarpit`（預設關）：亮燈數 ≤4 的來源，auth_request 延遲 3 秒，同時最多 20 個。
 
 ## 測試
 
@@ -103,12 +162,14 @@ python3 tests/gaps.py
 python3 tests/gaps_sync.py
 # 只在拋棄式 VM 內，需要 nginx：
 ASHIELD_LAB=yes sudo -E python3 sim/e2e.py
+ASHIELD_LAB=yes sudo -E python3 sim/e2e_v03.py
+ASHIELD_LAB=yes sudo -E python3 sim/repro_drop.py   # 接在 e2e_v03 之後
 ```
 
 改過程式後執行 `python3 tools/bind.py` 更新附錄雜湊。結果見 TEST_REPORT.md。
 
 ## 授權
 
-程式碼 PolyForm Noncommercial 1.0.0（LICENSE）；CONSTITUTION.md 文字 CC BY-NC 4.0（LICENSE-TEXT.md）。© 2026 陳嗣傑 Messiah D
+程式碼 PolyForm Noncommercial 1.0.0（LICENSE）；CONSTITUTION.md 與 APPENDIX-6BIT.md 文字 CC BY-NC 4.0（LICENSE-TEXT.md）。© 2026 陳嗣傑 Messiah D
 
 第三方內容依原授權，見 THIRD_PARTY_NOTICES.md。
