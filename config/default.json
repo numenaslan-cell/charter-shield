@@ -30,7 +30,12 @@
     "max_pending": 20,
     "cooldown_seconds": 300,
     "min_subnet_prefix_v4": 16,
-    "min_subnet_prefix_v6": 48
+    "min_subnet_prefix_v6": 48,
+    "hold_seconds": 120,
+    "guard_seconds": 600,
+    "max_inflight_per_source": 3,
+    "max_guards": 500,
+    "guard_max_attempts": 1
   },
   "rules": {
     "spray_single": {
@@ -48,14 +53,24 @@
       "action": "temp_ban",
       "propose": ""
     },
+    "slow_bruteforce": {
+      "enabled": true,
+      "bucket_capacity": 10,
+      "bucket_leak_seconds": 60,
+      "window": 21600,
+      "min_failures": 12,
+      "action": "temp_ban",
+      "propose": ""
+    },
     "lockout_guard": {
       "enabled": true,
       "window": 900,
       "assumed_lockout": 5,
       "trigger_failures": 3,
       "min_source_failures": 2,
-      "action": "temp_ban",
-      "propose": ""
+      "action": "hold",
+      "propose": "",
+      "ban_failures": 4
     },
     "spray_distributed": {
       "enabled": true,
@@ -67,6 +82,23 @@
       "subnet_min_sources": 3,
       "action": "temp_ban",
       "propose": "block_subnet"
+    },
+    "spray_cadence": {
+      "enabled": true,
+      "window": 600,
+      "min_attempts": 20,
+      "min_users": 10,
+      "max_median_gap": 2,
+      "action": "log",
+      "propose": ""
+    },
+    "account_guard": {
+      "enabled": true,
+      "window": 900,
+      "min_sources": 2,
+      "campaign_min_failures": 1,
+      "action": "guard_account",
+      "propose": ""
     },
     "success_after_attack": {
       "enabled": true,
@@ -82,11 +114,25 @@
       "action": "temp_ban",
       "propose": ""
     },
+    "slow_portscan": {
+      "enabled": true,
+      "window": 3600,
+      "min_ports": 40,
+      "action": "temp_ban",
+      "propose": ""
+    },
     "web_404": {
       "enabled": true,
       "window": 60,
       "warn_count": 10,
       "ban_count": 25,
+      "action": "temp_ban",
+      "propose": ""
+    },
+    "slow_web_404": {
+      "enabled": true,
+      "window": 3600,
+      "min_paths": 60,
       "action": "temp_ban",
       "propose": ""
     },
@@ -116,7 +162,15 @@
         "/backup.sql",
         "/solr/admin",
         "/manager/html"
-      ]
+      ],
+      "use_sensitive_list": true
+    },
+    "agent_signature": {
+      "enabled": true,
+      "action": "temp_ban",
+      "propose": "",
+      "extra_user_agents": [],
+      "extra_paths": []
     },
     "tempo_fast": {
       "enabled": true,
@@ -146,6 +200,14 @@
       "action": "log",
       "propose": ""
     },
+    "tempo_sustained": {
+      "enabled": true,
+      "window": 120,
+      "min_active_ratio": 0.8,
+      "max_bucket_cv": 0.25,
+      "action": "log",
+      "propose": ""
+    },
     "web_spawn": {
       "enabled": true,
       "action": "log",
@@ -167,8 +229,32 @@
         "whoami",
         "id",
         "uname",
-        "busybox"
+        "busybox",
+        "csh",
+        "tcsh",
+        "perl",
+        "ruby",
+        "nmap",
+        "base64",
+        "telnet",
+        "tcpdump",
+        "tshark",
+        "ngrep",
+        "zmap",
+        "crontab",
+        "ifconfig",
+        "iptables",
+        "netstat",
+        "nc.openbsd",
+        "nc.traditional"
       ],
+      "allow_cmdlines": [],
+      "use_parents": true
+    },
+    "reverse_shell": {
+      "enabled": true,
+      "action": "log",
+      "propose": "kill_process",
       "allow_cmdlines": []
     },
     "web_outbound": {
@@ -193,13 +279,13 @@
         "earthworm",
         "ew_for_linux64",
         "nps",
-        "npc",
         "revsocks",
         "bore",
         "localtonet",
         "pinggy"
       ],
-      "allow_cmdlines": []
+      "allow_cmdlines": [],
+      "propose_on_local_forward": false
     },
     "webshell_file": {
       "enabled": true,

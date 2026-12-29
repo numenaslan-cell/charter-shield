@@ -96,6 +96,9 @@ class Gate:
                 pass
         self.bans, self.slows, self.perms, self.cuts, self.locks, self.pending = {}, {}, {}, {}, {}, {}
         self.history = {}
+        self.holds, self.guards, self.guard_last = {}, {}, {}
+        self.known = {}          # user -> 曾成功登入的來源
+        self.inflight = {}       # src -> [ts]
         self.recent = deque()
         self.on_forget = lambda ip: None
         self._replay()
@@ -111,6 +114,10 @@ class Gate:
             a, t = d["action"], d["target"]
             if a == "temp_ban":
                 self.bans[t] = d["until"]; self.history.setdefault(t, []).append(d["at"])
+            elif a == "hold":
+                (self.holds if d.get("sync") else self.bans)[t] = d["until"]
+            elif a == "guard_account":
+                self.guards[t] = d["until"]
             elif a == "rate_limit":
                 self.slows[t] = d["until"]
             elif a in ("perm_ban", "block_subnet"):
@@ -121,7 +128,7 @@ class Gate:
                 self.locks[t] = d.get("prev_expiry", "")
         elif e == "released" and d.get("mode") == self.mode:
             t = d["target"]
-            for m in (self.bans, self.slows, self.perms, self.cuts, self.locks):
+            for m in (self.bans, self.slows, self.perms, self.cuts, self.locks, self.holds, self.guards):
                 m.pop(t, None)
 
     def _w(self, event, **d):
@@ -160,7 +167,7 @@ class Gate:
     def check(self, action, target):
         """回傳正規化後的目標；不安全就丟 Refused。提出時與批准時各查一次。"""
         try:
-            if action in ("temp_ban", "rate_limit", "perm_ban"):
+            if action in ("temp_ban", "rate_limit", "perm_ban", "hold"):
                 if action == "perm_ban" and "/" in str(target):
                     n1 = ipaddress.ip_network(target)
                     if n1.num_addresses != 1:
@@ -209,14 +216,61 @@ class Gate:
     def handle(self, det):
         row = self._w("detection", mode=self.mode, **{k: v for k, v in det.items() if k != "key"})
         n = row["n"]
-        if det["src"] and det["action"] != "log":
-            self.auto(det["action"], det["src"], n)
+        if det["action"] == "guard_account" and det.get("account"):
+            self.guard(det["account"], n)
+        elif det["src"] and det["action"] != "log":
+            self.auto(det["action"], det["src"], n, sync=bool(det.get("sync")))
         for action, target in det["proposals"]:
             self.request(action, target, det["reason"], n, evidence=det["evidence"])
         return n
 
-    def auto(self, action, ip, ref):
-        if action not in AUTO_ACTIONS:
+    def guard(self, user, ref):
+        now = self.clock()
+        if self.guards.get(user, 0) > now:
+            return False
+        if len(self.guards) >= self.r["max_guards"]:
+            return False
+        self._w("executed", action="guard_account", target=user, ref=ref, mode=self.mode, by="auto", at=now, until=now + self.r["guard_seconds"])
+        self.guard_last[user] = 0
+        return True
+
+    def login_check(self, ip, user):
+        """同步掛勾：應用程式驗證密碼之前先問。回傳 (是否放行, 原因)。"""
+        user = user[:128]
+        if self.mode != "enforce" or self._shielded(ip):
+            return True, ""
+        now = self.clock()
+        if self.bans.get(ip, 0) > now:
+            return False, "banned"
+        if self.holds.get(ip, 0) > now:
+            return False, "hold"
+        fl = [t for t in self.inflight.get(ip, []) if t > now - 10]
+        if len(fl) >= self.r["max_inflight_per_source"]:
+            return False, "too_many_parallel"
+        if self.guards.get(user, 0) > now and ip not in self.known.get(user, ()):
+            used = self.guard_last.get(user, 0)
+            if used >= self.r["guard_max_attempts"]:
+                return False, "account_guard"
+            self.guard_last[user] = used + 1
+        fl.append(now); self.inflight[ip] = fl
+        return True, ""
+
+    def login_done(self, ip, user, ok, flagged):
+        user = user[:128]
+        fl = self.inflight.get(ip)
+        if fl:
+            fl.pop()
+            if not fl:
+                del self.inflight[ip]
+        if ok and not flagged:
+            if len(self.known) > 100000:
+                self.known.clear()
+            s = self.known.setdefault(user, [])
+            if ip not in s:
+                s.append(ip); del s[:-10]
+
+    def auto(self, action, ip, ref, sync=False):
+        if action not in AUTO_ACTIONS or action == "guard_account":
             self._w("refused", action=action, target=str(ip), ref=ref, reason="此動作不得自動執行")
             return False
         now = self.clock()
@@ -229,6 +283,18 @@ class Gate:
             return False
         if action == "rate_limit" and self.slows.get(ip, 0) > now:
             return False
+        if action == "hold":
+            if self.holds.get(ip, 0) > now:
+                return False
+            secs = self.r["hold_seconds"]
+            if not sync:
+                try:
+                    self.fw.ban(ip, secs)
+                except Exception as e:
+                    self._w("failed", action=action, target=ip, ref=ref, error=str(e)[:300])
+                    return False
+            self._w("executed", action=action, target=ip, ref=ref, mode=self.mode, by="auto", at=now, until=now + secs, sync=sync)
+            return True
         if action == "temp_ban":
             while self.recent and self.recent[0] < now - 60:
                 self.recent.popleft()
@@ -237,7 +303,7 @@ class Gate:
                 return False
             self.recent.append(now)
         secs = self.r["temp_ban_seconds" if action == "temp_ban" else "rate_limit_seconds"]
-        self._w("intent", action=action, target=ip, ref=ref, mode=self.mode)
+        # 偵測紀錄已先寫入，這裡直接執行以縮短封鎖延遲
         try:
             (self.fw.ban if action == "temp_ban" else self.fw.slow)(ip, secs)
         except Exception as e:
@@ -278,7 +344,8 @@ class Gate:
         for rid, p in list(self.pending.items()):
             if p["expires"] <= now:
                 self._w("expired", id=rid, action=p["action"], target=p["target"])
-        for m in (self.bans, self.slows):
+        self.inflight = {k: v for k, v in self.inflight.items() if v and v[-1] > now - 10}
+        for m in (self.bans, self.slows, self.holds, self.guards):
             for ip in [i for i, u in m.items() if u <= now]:
                 del m[ip]
 
@@ -317,7 +384,11 @@ class Gate:
     def release(self, target, by="root"):
         """解除處置。恢復原狀屬低風險，管理者可直接做，但仍記錄。"""
         done = []
-        if target in self.cuts:
+        if target in self.guards and target not in self.locks:
+            done.append("guard_account"); key = target
+        elif target in self.holds:
+            done.append("hold"); key = target; self.on_forget(key)
+        elif target in self.cuts:
             self.fw.uncut(self.cuts[target]); done.append("cut_egress"); key = target
         elif target in self.locks:
             if self.mode == "enforce":

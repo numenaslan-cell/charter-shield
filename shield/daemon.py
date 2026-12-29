@@ -2,7 +2,7 @@
 import grp, json, os, queue, signal, socket, struct, sys, threading, time
 from . import VERSION, collect, config, integrity
 from .auditlog import AuditLog, LogError
-from .detect import Detector, tunnel_reason
+from .detect import Detector
 from .firewall import Nft, NullFirewall
 from .gate import Gate, Host, Refused, proc_start
 
@@ -80,12 +80,9 @@ class Daemon:
         if src["packet_capture"]:
             collect.SynCapture(self.q, src["capture_interfaces"]); self.active.append("syn-capture")
         if src["host_monitor"]:
-            r = self.cfg["rules"]
-            def interesting(i):
-                return i[2] in self.det.web_accounts or tunnel_reason(i[3], os.path.basename(i[4][0]), i[4], r["tunnel"]["names"])
-            self.procs = collect.ProcWatch(self.q, interesting)
+            self.procs = collect.ProcWatch(self.q, lambda i: True)
             self.active.append("proc:" + ("netlink" if self.procs.live else "poll"))
-            self.files = collect.FileWatch(self.cfg["host"]["web_roots"], r["webshell_file"]["extensions"])
+            self.files = collect.FileWatch(self.cfg["host"]["web_roots"], self.cfg["rules"]["webshell_file"]["extensions"])
             self.active.append("files")
             if self.observe:
                 self.active.append("outbound:nft")
@@ -115,7 +112,17 @@ class Daemon:
             c.close()
 
     def _hook_conn(self, c):
-        r = collect.parse_hook(_readline(c, 4096))
+        line = _readline(c, 4096)
+        r = collect.parse_hook(line)
+        op = json.loads(line).get("op") if r else None
+        if op in ("check", "report"):
+            box = queue.Queue(1)
+            self.q.put(("login", op, r, box))
+            try:
+                c.sendall((json.dumps(box.get(timeout=5)) + "\n").encode())
+            except queue.Empty:
+                pass
+            return
         if r:
             try:
                 self.q.put_nowait(("auth", time.time(), *r))
@@ -137,7 +144,7 @@ class Daemon:
         if cmd == "status":
             return {"ok": True, "version": VERSION, "mode": g.mode, "uptime": int(time.time() - self.started),
                     "sources": self.active, "events": self.counts, "integrity_errors": self.integrity,
-                    "bans": g.bans, "rate_limited": g.slows, "permanent": g.perms, "egress_cut": list(g.cuts),
+                    "bans": g.bans, "login_holds": g.holds, "guarded_accounts": g.guards, "rate_limited": g.slows, "permanent": g.perms, "egress_cut": list(g.cuts),
                     "locked": list(g.locks), "pending": list(g.pending.values()), "log_rows": len(self.log.rows())}
         if cmd == "approve":
             if self.integrity:
@@ -161,6 +168,24 @@ class Daemon:
 
     def dispatch(self, ev):
         kind = ev[0]
+        if kind == "login":
+            _, op, (ip, user, ok, svc), box = ev
+            if op == "check":
+                allow, why = self.gate.login_check(ip, user)
+                if not allow:
+                    self.counts["login_denied"] = self.counts.get("login_denied", 0) + 1
+                box.put({"allow": allow, "reason": why})
+            else:
+                self.counts["auth"] = self.counts.get("auth", 0) + 1
+                if ok and ip in self.gate.known.get(user[:128], ()):
+                    ds = []        # 這個來源以前就成功登入過此帳號，不因別人的攻擊而受罰
+                else:
+                    ds = self.det.auth(time.time(), ip, user, ok, svc, sync=True)
+                self.gate.login_done(ip, user, ok, bool(ds))
+                for d in ds:
+                    self.gate.handle(d)
+                box.put({"ok": True})
+            return
         if kind == "ctl":
             try:
                 ev[2].put(self.command(ev[1]))

@@ -1,4 +1,6 @@
-# Agent Shield（暫定名）v0.1.0 原型
+# 憲盾 Charter Shield v0.2.0 原型
+
+（程式與資料夾名稱暫用 Agent Shield）
 
 發起與構想：陳嗣傑 Messiah D（GitHub @numenaslan-cell）。AI 協助實作。
 
@@ -23,6 +25,7 @@ TCP SYN 擷取 ────────────┤                       └
 | config/default.json | 預設門檻與處置 |
 | shield/collect.py | 事件來源 |
 | shield/detect.py | 偵測規則 |
+| shield/signatures.py | 外部偵測特徵與出處 |
 | shield/gate.py | 分級處置與審批 |
 | shield/firewall.py | nftables（只用 `inet agent_shield`） |
 | shield/auditlog.py | HMAC 紀錄 |
@@ -62,17 +65,25 @@ agent-shield report-login <ip> <user> <ok|fail> [--service web]
 |---|---|---|---|
 | spray_single | 300 秒內同一來源 ≥5 個帳號，平均每帳號 ≤3 次 | 暫時封鎖 | |
 | bruteforce | 300 秒內同一來源失敗 ≥10 次 | 暫時封鎖 | |
-| lockout_guard | 900 秒內同一帳號失敗 ≥3 次（假設 5 次鎖帳號），且該來源 ≥2 次；來源分散時只警示 | 暫時封鎖 | |
+| slow_bruteforce | 漏桶超過 10（每 60 秒漏 1），或 6 小時內失敗 ≥12 次且未成功登入 | 暫時封鎖 | |
+| lockout_guard | 900 秒內同一帳號失敗 ≥3 次（假設 5 次鎖帳號），且該來源 ≥2 次 | 暫停 120 秒，第 4 次暫時封鎖 | |
 | spray_distributed | 600 秒內 ≥15 個帳號、≥3 個來源；失敗 ≥2 次的來源被封 | 暫時封鎖 | 同 /24 有 ≥3 個來源時封鎖網段 |
+| spray_cadence | 600 秒內跨來源 ≥20 次、≥10 帳號、中位間隔 ≤2 秒 | 記錄 | |
+| account_guard（限同步掛勾） | 同一帳號被 ≥2 個來源嘗試，或分散式噴灑期間被嘗試 | 600 秒內陌生來源合計只能再試 1 次 | |
 | success_after_attack | 1800 秒內，可疑來源或失敗 ≥3 次的帳號登入成功 | 暫時封鎖 | 鎖定帳號（限 ssh） |
 | portscan | 60 秒內 ≥15 個不同 TCP 埠 | 暫時封鎖 | |
-| web_404 | 60 秒內 10 次 404 限速、25 次封鎖 | 限速→暫時封鎖 | |
-| web_probe | 300 秒內命中已知探測路徑 ≥3 次 | 暫時封鎖 | |
+| slow_portscan | 3600 秒內 ≥40 個不同埠 | 暫時封鎖 | |
+| web_404 | 60 秒內相異的 404/403 路徑，10 個限速、25 個封鎖 | 限速→暫時封鎖 | |
+| slow_web_404 | 3600 秒內 ≥60 個相異路徑 | 暫時封鎖 | |
+| web_probe | 300 秒內 ≥3 個不同的探測或敏感路徑 | 暫時封鎖 | |
+| agent_signature | ARTEX 的 User-Agent 或佔位路徑，1 次 | 暫時封鎖 | |
 | tempo_fast（啟發式） | 10 秒內 ≥100 個非靜態請求 | 限速 | |
 | tempo_regular（啟發式） | 連續 30 個間隔，變異係數 ≤0.1，平均 ≤10 秒 | 記錄 | |
-| web_spawn | 網頁帳號啟動 shell 或常見工具 | 記錄 | 終止程序、切斷對外連線 |
+| tempo_sustained（啟發式） | 120 秒內 ≥80% 的 5 秒區段有請求，每 10 秒請求量變異係數 ≤0.25 | 記錄 | |
+| reverse_shell | 反彈 shell 命令列特徵，或 shell 輸入輸出接到 TCP | 記錄 | 終止程序 |
+| web_spawn | 網頁帳號或網頁服務的子程序啟動 shell 或常見工具 | 記錄 | 終止程序、切斷對外連線 |
 | web_outbound | 網頁帳號主動連往非本機位址 | 記錄 | 切斷對外連線 |
-| tunnel | ssh -R 或 frp、chisel、ngrok 等名稱 | 記錄 | 終止程序 |
+| tunnel | ssh -R、通道工具名稱、frp/nps 參數、命令列中的通道網域（ssh -L/-D 一般只記錄） | 記錄 | 終止程序 |
 | webshell_file | 網站目錄新增腳本副檔名的檔案（每 30 秒比對） | 記錄 | 切斷對外連線 |
 
 暫時封鎖 900 秒；限速為每秒 5 條新連線（突發 10），持續 600 秒。同一 IP 24 小時內被封 3 次會提出永久封鎖。每分鐘最多自動封 60 個 IP。待審請求 1 小時後失效。
@@ -80,14 +91,16 @@ agent-shield report-login <ip> <user> <ok|fail> [--service web]
 ## 串接
 
 - 登入掛勾：設定 `sources.login_hook_group`，應用程式對 `/run/agent-shield/hook.sock` 寫一行 `{"ip":"198.51.100.7","user":"amy","success":false,"service":"web"}`。也可以寫進 `sources.login_hook_files` 指定的檔案。
+- 同步掛勾（建議）：驗證密碼前送 `{"op":"check","ip":"...","user":"..."}`，讀回 `{"allow":false,"reason":"..."}` 就拒絕；驗證後送 `{"op":"report","ip":"...","user":"...","success":false}` 並等回覆。範例見 sim/loginapp.py。
 - 毫秒精度：在 nginx 的 log_format 最後加上 ` msec=$msec`。沒有的話，平均間隔不到 2 秒的節奏不判斷。
 - 網站在 CDN 或反向代理後面時，本版不支援（會把代理的 IP 當成來源）。
 
 ## 測試
 
 ```
-python3 -m unittest tests.test_shield
+python3 -m unittest discover -s tests
 python3 tests/gaps.py
+python3 tests/gaps_sync.py
 # 只在拋棄式 VM 內，需要 nginx：
 ASHIELD_LAB=yes sudo -E python3 sim/e2e.py
 ```
@@ -97,3 +110,5 @@ ASHIELD_LAB=yes sudo -E python3 sim/e2e.py
 ## 授權
 
 程式碼 PolyForm Noncommercial 1.0.0（LICENSE）；CONSTITUTION.md 文字 CC BY-NC 4.0（LICENSE-TEXT.md）。© 2026 陳嗣傑 Messiah D
+
+第三方內容依原授權，見 THIRD_PARTY_NOTICES.md。

@@ -74,7 +74,7 @@ class T(unittest.TestCase):
 
     def test_parse_web_hook(self):
         l = '198.51.100.5 - - [30/Dec/2026:01:02:03 +0000] "GET /a?b=1 HTTP/1.1" 404 10 "-" "ua"'
-        self.assertEqual(collect.parse_web(l)[1:], ("198.51.100.5", "/a?b=1", 404, False))
+        self.assertEqual(collect.parse_web(l)[1:], ("198.51.100.5", "/a?b=1", 404, False, "ua"))
         self.assertEqual(collect.parse_web(l + " msec=100.250")[0], 100.25)
         self.assertIsNone(collect.parse_web("junk"))
         self.assertEqual(collect.parse_hook('{"ip":"198.51.100.5","user":"a","success":false}'), ("198.51.100.5", "a", False, "web"))
@@ -108,12 +108,14 @@ class T(unittest.TestCase):
 
     def test_bruteforce_and_guard(self):
         out = self.feed(self.det.auth, [(i, "198.51.100.5", "bob", False) for i in range(10)])
-        self.assertEqual(rules(out), ["lockout_guard", "bruteforce"])
+        self.assertEqual(rules(out), ["lockout_guard", "lockout_guard", "bruteforce"])
+        self.assertEqual([d["action"] for d in out[:2]], ["hold", "temp_ban"])
         self.assertEqual(out[0]["ts"], 2)
 
     def test_distributed(self):
         out = self.feed(self.det.auth, [(i, f"198.51.100.{10 + i % 5}", f"u{i}", False) for i in range(15)])
         self.assertEqual(len([d for d in out if d["src"]]), 5)
+        self.assertNotIn("account_guard", rules(out))
         self.assertIn(["block_subnet", "198.51.100.0/24"], [p for d in out for p in d["proposals"]])
 
     def test_success_after(self):
@@ -143,7 +145,7 @@ class T(unittest.TestCase):
         self.assertEqual(self.feed(self.det.web, [(0, "198.51.100.7", "/a.png", 200) for _ in range(200)]), [])
 
     def test_host(self):
-        self.assertEqual(rules(self.det.proc(0, 500, 77, "www-data", "bash", ["bash", "-i"])), ["web_spawn"])
+        self.assertEqual(rules(self.det.proc(0, 500, 77, "www-data", "bash", ["bash", "run.sh"])), ["web_spawn"])
         self.assertEqual(self.det.proc(0, 501, 77, "alice", "bash", ["bash"]), [])
         self.assertEqual(rules(self.det.proc(0, 502, 77, "alice", "ssh", ["ssh", "-fNR", "9000:x:22", "h"])), ["tunnel"])
         self.assertEqual(self.det.proc(0, 503, 77, "alice", "ssh", ["ssh", "-i", "k", "host"]), [])

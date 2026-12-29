@@ -5,10 +5,10 @@ from pathlib import Path
 from .util import read_private, strict_json
 
 ROOT = Path(__file__).resolve().parent.parent
-AUTO_ACTIONS = ("log", "rate_limit", "temp_ban")
+AUTO_ACTIONS = ("log", "rate_limit", "temp_ban", "hold", "guard_account")
 HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress")
 MAX_TEMP_BAN = 86400
-HOST_RULES = ("web_spawn", "web_outbound", "tunnel", "webshell_file")
+HOST_RULES = ("web_spawn", "reverse_shell", "web_outbound", "tunnel", "webshell_file")
 # 每條規則能提出哪些高風險動作（取決於它手上有什麼目標）
 ALLOWED_PROPOSALS = {
     "spray_distributed": ("block_subnet",),
@@ -16,6 +16,9 @@ ALLOWED_PROPOSALS = {
     "web_spawn": ("kill_process", "cut_egress"),
     "web_outbound": ("cut_egress",),
     "tunnel": ("kill_process",),
+    "reverse_shell": ("kill_process", "cut_egress"),
+    "spray_cadence": (),
+    "account_guard": (),
     "webshell_file": ("cut_egress",),
 }
 
@@ -66,13 +69,17 @@ def validate(cfg):
     if cfg["sources"]["ssh"] not in ("journald", "file", "off"):
         raise ConfigError("sources.ssh 只能是 journald、file 或 off")
     r = cfg["response"]
-    if r["temp_ban_seconds"] > MAX_TEMP_BAN or r["rate_limit_seconds"] > MAX_TEMP_BAN:
+    if max(r[k] for k in ("temp_ban_seconds", "rate_limit_seconds", "hold_seconds", "guard_seconds")) > MAX_TEMP_BAN:
         raise ConfigError(f"自動處置最長 {MAX_TEMP_BAN} 秒；更久請走永久封鎖審批")
     if not 8 <= r["min_subnet_prefix_v4"] <= 32 or not 16 <= r["min_subnet_prefix_v6"] <= 128:
         raise ConfigError("網段下限不合理")
     for name, rule in cfg["rules"].items():
         if rule["action"] not in AUTO_ACTIONS:
             raise ConfigError(f"{name}.action={rule['action']} 不是可自動執行的動作")
+        if (rule["action"] == "guard_account") != (name == "account_guard") and rule["action"] != "log":
+            raise ConfigError(f"{name}.action={rule['action']} 不適用")
+        if name == "spray_cadence" and rule["action"] != "log":
+            raise ConfigError("spray_cadence 只能記錄")
         if name in HOST_RULES and rule["action"] != "log":
             raise ConfigError(f"{name} 是主機端規則，自動處置只能是 log")
         for key in ("propose", "also_propose"):
@@ -82,6 +89,8 @@ def validate(cfg):
     g = cfg["rules"]["lockout_guard"]
     if g["trigger_failures"] >= g["assumed_lockout"]:
         raise ConfigError("lockout_guard.trigger_failures 必須小於 assumed_lockout，才能搶在鎖帳號之前")
+    if not g["trigger_failures"] <= g["ban_failures"] < g["assumed_lockout"]:
+        raise ConfigError("lockout_guard.ban_failures 必須介於 trigger_failures 與 assumed_lockout 之間")
     for a in cfg["protected_accounts"] + cfg["host"]["web_accounts"]:
         if not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", a):
             raise ConfigError(f"不合法的帳號：{a}")

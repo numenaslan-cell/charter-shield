@@ -2,6 +2,7 @@
 import ctypes, json, os, pwd, re, socket, struct, subprocess, threading, time
 from datetime import datetime
 from .gate import proc_comm, proc_start
+from .signatures import SHELLS
 from .util import norm_ip
 
 # 使用者名稱由攻擊者控制，所以一律從行尾比對，避免名稱裡夾帶假 IP 嫁禍別人
@@ -30,6 +31,7 @@ def parse_syslog(line):
 
 
 _WEB = re.compile(r'^(?P<ip>\S+) \S+ \S+ \[(?P<t>[^\]]+)\] "(?P<req>[^"]*)" (?P<s>\d{3}) ')
+_UA = re.compile(r'^\S+ \S+ \S+ \[[^\]]+\] "[^"]*" \d{3} \S+ "[^"]*" "([^"]*)"')
 _MSEC = re.compile(r" msec=(\d+\.\d+)\s*$")
 
 
@@ -45,7 +47,8 @@ def parse_web(line):
     except ValueError:
         return None
     parts = m["req"].split(" ")
-    return ts, ip, (parts[1] if len(parts) > 1 else parts[0]), int(m["s"]), bool(ms)
+    ua = _UA.match(line)
+    return ts, ip, (parts[1] if len(parts) > 1 else parts[0]), int(m["s"]), bool(ms), (ua[1] if ua else "")
 
 
 def parse_hook(line):
@@ -200,6 +203,42 @@ def uname(uid):
     return _users[uid]
 
 
+def ancestors(pid, depth=3):
+    out = []
+    try:
+        for _ in range(depth):
+            with open(f"/proc/{pid}/stat") as f:
+                pid = int(f.read().rsplit(")", 1)[1].split()[1])
+            if pid <= 1:
+                break
+            out.append(proc_comm(pid))
+    except (OSError, IndexError, ValueError):
+        pass
+    return tuple(out)
+
+
+def stdio_is_tcp(pid):
+    """stdin 與 stdout 是否都接到 TCP 連線（unix socket 不算）。"""
+    try:
+        links = [os.readlink(f"/proc/{pid}/fd/{i}") for i in (0, 1)]
+    except OSError:
+        return False
+    if not all(l.startswith("socket:[") for l in links):
+        return False
+    inodes = {l[8:-1] for l in links}
+    found = set()
+    for t in ("tcp", "tcp6"):
+        try:
+            with open(f"/proc/{pid}/net/{t}") as f:
+                for line in f:
+                    p = line.split()
+                    if len(p) > 9 and p[9] in inodes:
+                        found.add(p[9])
+        except OSError:
+            pass
+    return found == inodes
+
+
 def proc_info(pid):
     try:
         uid = os.stat(f"/proc/{pid}").st_uid
@@ -210,7 +249,8 @@ def proc_info(pid):
     start = proc_start(pid)
     if not argv or start is None:
         return None
-    return pid, start, uname(uid), proc_comm(pid), argv
+    comm = proc_comm(pid)
+    return pid, start, uname(uid), comm, argv, ancestors(pid), (comm in SHELLS and stdio_is_tcp(pid))
 
 
 class ProcWatch:
@@ -256,6 +296,8 @@ class ProcWatch:
             st = proc_start(pid)
             cur[pid] = st
             if self.seen.get(pid) != st:
+                self._look(pid)
+            elif proc_comm(pid) in SHELLS and stdio_is_tcp(pid):   # 啟動後才把輸出接到網路
                 self._look(pid)
         self.seen = cur
 

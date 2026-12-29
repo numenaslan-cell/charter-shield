@@ -98,9 +98,14 @@ def main():
         ok(name, d and not reach(ip), r)
         return r
 
+    case("ARTEX user agent blocked", "ua", "198.51.100.160", "agent_signature", "--n", 6, "--gap", 0.3)
+    case("ARTEX placeholder path blocked", "placeholder", "198.51.100.161", "agent_signature", "--n", 6, "--gap", 0.3)
+    case("sensitive files blocked", "sensitive", "198.51.100.162", "web_probe", "--n", 8, "--gap", 0.3)
     case("web spray blocked", "spray", "198.51.100.101", "spray_single", "--n", 40, "--gap", 0.2)
     case("brute force blocked before lockout", "brute", "198.51.100.102", "lockout_guard", "--n", 20, "--gap", 0.3)
     s = json.loads(app("/stats")); ok("account not locked (lockout=5)", s["locked"] == 0, s)
+    left = st()["bans"].get("198.51.100.102", 0) - time.time()
+    ok("three typos only get a short hold", 0 < left <= 120, {"seconds_left": int(left)})
     case("ssh spray blocked", "ssh-spray", "198.51.100.103", "spray_single", "--n", 12, "--gap", 0.5)
     case("ssh brute force blocked", "ssh-brute", "198.51.100.104", "lockout_guard", "--n", 10, "--gap", 0.5)
     case("port scan blocked", "scan", "198.51.100.105", "portscan", "--n", 60, "--gap", 0.05)
@@ -136,6 +141,20 @@ def main():
     ok("tempo_regular detected, log only", wait(lambda: dets(m, "tempo_regular", ip)) and ip not in st()["bans"] and ip not in st()["rate_limited"])
     m = mark(); sim("human", "--src", "198.51.100.110", "--n", 35); time.sleep(1)
     ok("irregular human-like traffic not flagged", not since(m, "detection"))
+
+    # 同步掛勾
+    start("enforce"); m = mark(); app("/reset")
+    r = sim("spray", "--sync", "--src", "198.51.100.170", "--n", 200, "--gap", 0, "--tag", "s1")
+    ok("sync: unpaced spray stopped at threshold", r["delivered"] == 5, r)
+    app("/reset")
+    r = sim("brute", "--sync", "--src", "198.51.100.171", "--n", 50, "--gap", 0, "--tag", "s2")
+    s = json.loads(app("/stats"))
+    ok("sync: unpaced brute stopped, account safe, site still reachable", s["locked"] == 0 and r["delivered"] == 3 and reach("198.51.100.171"), {**r, **s})
+    app("/reset")
+    r = sim("focus", "--sync", "--n", 20, "--gap", 0)
+    s = json.loads(app("/stats"))
+    ok("sync: botnet on one account limited by account guard", dets(m, "account_guard") and s["locked"] == 0, s)
+    cli("unban", "focus")
 
     # 分散式
     clear(); start("enforce"); app("/reset")
@@ -185,6 +204,17 @@ def main():
         ok(f"{w} detected", p and dets(m, "tunnel"))
         if p: approve(p)
         elif alive(pid): os.kill(pid, signal.SIGKILL)
+    m = mark(); sim("host-child")
+    d = wait(lambda: dets(m, "web_spawn"))
+    ok("child shell of web server under another account", d and d[0]["data"].get("source"), d[0]["data"].get("source") if d else "")
+    sh("pkill", "-u", "labuser2")
+    m = mark(); pid = sim("host-stdio")["pid"]
+    ok("shell with stdio on TCP detected", wait(lambda: dets(m, "reverse_shell")))
+    sh("pkill", "-u", "labuser3")
+    m = mark(); pid = sim("host-renamed")["pid"]
+    ok("renamed frp client detected", wait(lambda: dets(m, "tunnel")))
+    if alive(pid): os.kill(pid, signal.SIGKILL)
+    clear()
     m = mark(); sim("host-out")
     ok("www-data outbound detected", wait(lambda: dets(m, "web_outbound")))
     p = pend("cut_egress", "www-data")
@@ -211,9 +241,12 @@ def main():
     note("botnet: 200 sources x 1 attempt", {**r, "campaign_detected": bool(dets(m, "spray_distributed")),
          "auto_bans": len(since(m, "executed")), "subnet_proposals": len(since(m, "requested"))})
     clear(); start("enforce"); app("/reset"); m = mark()
-    r = sim("spray", "--src", "198.51.100.130", "--n", 200, "--gap", 0)
+    r = sim("dspray", "--sync", "--sources", 100, "--n", 50, "--rounds", 6, "--gap", 0, "--spread", "--tag", "bot")
+    note("sync botnet: 100 sources, 50 accounts x 6 rounds", {**r, **json.loads(app("/stats"))})
+    clear(); start("enforce"); app("/reset"); m = mark()
+    r = sim("spray", "--src", "198.51.100.130", "--n", 200, "--gap", 0, "--tag", "u1")
     note("unthrottled spray overshoot", r)
-    app("/reset"); r = sim("brute", "--src", "198.51.100.131", "--n", 50, "--gap", 0)
+    app("/reset"); r = sim("brute", "--src", "198.51.100.131", "--n", 50, "--gap", 0, "--tag", "u2")
     note("unthrottled brute overshoot", {**r, **json.loads(app("/stats"))})
     m = mark(); sim("host-short", "--n", 20, "--gap", 0.2); time.sleep(2)
     note("short-lived 'sh -c true' as www-data detected", {"ran": 20, "detected": len(dets(m, "web_spawn"))})

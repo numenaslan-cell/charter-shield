@@ -50,7 +50,7 @@ def cmd_status(a):
     for e in s["integrity_errors"]:
         print("完整性錯誤：" + e)
     now = time.time()
-    for title, m in (("暫時封鎖", s["bans"]), ("限速", s["rate_limited"])):
+    for title, m in (("暫時封鎖", s["bans"]), ("限速", s["rate_limited"]), ("暫停登入", s["login_holds"]), ("帳號保護", s["guarded_accounts"])):
         print(f"{title}（{len(m)}）：" + ", ".join(f"{k}({int(v - now)}s)" for k, v in m.items()))
     print(f"永久／網段封鎖（{len(s['permanent'])}）：" + ", ".join(s["permanent"]))
     print("已切斷對外連線：" + (", ".join(s["egress_cut"]) or "無"))
