@@ -60,11 +60,11 @@ sys.exit(main())
 EOF
   chmod 755 /usr/local/bin/charter-shield
   if [ ! -e /usr/local/bin/agent-shield ] || [ -L /usr/local/bin/agent-shield ]; then ln -sfn /usr/local/bin/charter-shield /usr/local/bin/agent-shield; fi   # 舊名別名
-  install -m 644 "$SRC/deploy/charter-shield.service" "$SRC/deploy/charter-shield-egress.service" /etc/systemd/system/
+  install -m 644 "$SRC/deploy/charter-shield.service" "$SRC/deploy/charter-shield-egress.service" "$SRC/deploy/charter-shield-helper.service" /etc/systemd/system/
   systemctl daemon-reload
   systemctl enable charter-shield charter-shield-egress >/dev/null 2>&1
   systemctl restart charter-shield
-  for i in $(seq 1 30); do [ -S /run/charter-shield/ctl.sock ] && break; sleep 1; done
+  for i in $(seq 1 30); do /usr/local/bin/charter-shield status >/dev/null 2>&1 && break; sleep 1; done
   /usr/local/bin/charter-shield doctor
   ;;
 uninstall)

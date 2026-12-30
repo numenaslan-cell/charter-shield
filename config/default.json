@@ -35,7 +35,11 @@
     "guard_seconds": 600,
     "max_inflight_per_source": 3,
     "max_guards": 500,
-    "guard_max_attempts": 1
+    "guard_max_attempts": 1,
+    "ipv6_prefix": 64,
+    "ban_requires_handshake": true,
+    "approval_coalesce_seconds": 300,
+    "max_pending_requests_per_minute": 20
   },
   "rules": {
     "spray_single": {
@@ -400,7 +404,10 @@
       "/login"
     ],
     "require_mfa_for_admin": false,
-    "callbacks": []
+    "callbacks": [],
+    "http_unix_socket": "/run/charter-shield/auth.sock",
+    "http_group": "www-data",
+    "allowed_uids": []
   },
   "deception": {
     "enabled": true,
@@ -519,5 +526,21 @@
       "X-Real-IP"
     ],
     "enforce_at": "hook"
+  },
+  "audit": {
+    "rotate_bytes": 10485760,
+    "keep_files": 10
+  },
+  "jitter": {
+    "enabled": false,
+    "max_pct": 0.2,
+    "seed_file": "/var/lib/charter-shield/jitter.key",
+    "seed": ""
+  },
+  "privilege_split": {
+    "enabled": false,
+    "helper_socket": "/run/charter-shield/priv.sock",
+    "service_user": "charter-shield",
+    "service_group": "charter-shield"
   }
 }

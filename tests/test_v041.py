@@ -222,6 +222,8 @@ class V41(unittest.TestCase):
         d = {i: i for i in range(101)}; util.cap(d, 100); self.assertEqual(len(d), 90); self.assertIn(100, d)
 
     def test_pending_reserve(self):
+        self.g.r["approval_coalesce_seconds"] = 0
+        self.g.r["max_pending_requests_per_minute"] = 100
         for i in range(25): self.g.request("perm_ban", f"10.0.0.{i}", "r")
         self.assertEqual(len(self.g.pending), 18)
         self.assertTrue(self.g.request("perm_ban", "10.9.9.9", "r", by="root"))

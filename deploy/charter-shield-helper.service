@@ -1,0 +1,25 @@
+[Unit]
+Description=Charter Shield minimal privileged helper (nftables and host actions)
+Before=charter-shield.service
+After=network.target nftables.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/charter-shield helper
+Restart=on-failure
+RestartSec=3
+UMask=0077
+RuntimeDirectory=charter-shield
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/run/charter-shield -/etc/ssh/sshd_config.d -/etc/shadow
+
+[Install]
+WantedBy=multi-user.target

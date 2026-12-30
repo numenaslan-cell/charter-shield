@@ -1,5 +1,16 @@
 # 變更紀錄
 
+## 0.7.0（2026-12-30）
+- **(a) Unix socket + SO_PEERCRED**：新增 `/run/charter-shield/auth.sock`（`deploy/nginx-shield-unix.conf`）以 `SO_PEERCRED` 驗證呼叫者 UID/GID，取代開放給所有本機帳號的 `127.0.0.1:8899`（舊版 TCP 仍保留供移轉，doctor 會提示移轉警告）。
+- **(b) IPv6 /64 彙總與封鎖**：依 `response.ipv6_prefix`（預設 64）將 IPv6 偵測、暫時封鎖、限速與解除封鎖改以 `/64` 網段計；nftables `ban6`／`slow6` 改用 `flags interval,timeout;` 並以遮罩彙總限速。
+- **(c) 防偽造 SYN 嫁禍**：未完成 TCP 握手或未進入應用程式紀錄的純 SYN 掃描來源，只套用 `rate_limit`（保留 SYN 洪水限速），不再觸發 `temp_ban`。
+- **(d) 權限拆分與 systemd 加固**：新增最小特權輔助程序（`charter_shield/priv_helper.py`、`charter-shield helper`、`deploy/charter-shield-helper.service`），透過 `priv.sock` + `SO_PEERCRED` 僅接受白名單內的 nft 與主機動作；`charter-shield.service` 加入 `ProtectSystem=strict` 等加固設定。
+- **(e) HMAC 跨檔紀錄輪替**：`auditlog.py` 支援依 `audit.rotate_bytes` 或 `charter-shield rotate-log` 原子輪替為 `log.NNNNNN.jsonl`，`verify-log` 跨所有輪替檔驗證整條 HMAC 串鏈。
+- **(f) 每台安裝獨立門檻隨機偏移（jitter）**：`charter_shield/jitter.py` 由每台主機私密種子衍生 `±20%` 決定性門檻／視窗偏移，僅輸出雜湊指紋至啟動紀錄與 `doctor`，不洩露原始值；測試可關閉或指定種子重現。
+- **(g) 僅金鑰 SSH 強化**：`doctor` 標記密碼登入風險；新增選用 `charter-shield harden --ssh-keys-only`，先驗證管理者 `authorized_keys` 存在且 `sshd -t` 通過（否則拒絕以免鎖人），並經人工批准後寫入 drop-in 設定（失敗自動回滾）。關閉密碼登入後，分散式攻擊模式的密碼鎖定即不適用。
+- **(h) 審批防淹沒**：偵測器於視窗內提出的同類待審請求自動合併計數與目標清單、套用每分鐘上限並保留 2 格管理者手動名額，`status` 顯示 `待審摘要`。
+- **概念來源註記（f、g、h）**：以上三項源於 2026-12-30 發起人陳嗣傑（Messiah D）主動發起之攻防討論——發起人提問：「依你的想法你覺的哪一個你覺得很容易突破的。你知道防禦的話也知道攻擊」（14:27），並核定加入：「你的想法呢？加？」（14:29）。原創概念與決策歸發起人所有，AI 僅協助實作。
+
 ## 0.6.0（2026-12-30）
 - 新增受信任反向代理與 Cloudflare 支援（`charter_shield/proxy.py`）：只在 TCP 對端屬於 `proxy.trusted_proxies` 或 Cloudflare 公布網段時才採信 `CF-Connecting-IP`／`X-Forwarded-For`（取最右側非受信任位址）／`X-Real-IP`；忽略並記錄未受信任對端偽造的標頭，拒絕受信任對端的畸形標頭。
 - 內建 Cloudflare IPv4/IPv6 網段快取與定期更新（`proxy-refresh` 指令），更新失敗時自動沿用上一份有效快取。

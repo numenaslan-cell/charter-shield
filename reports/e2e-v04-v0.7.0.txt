@@ -1,0 +1,101 @@
+PASS install 
+MEASURE sources ["sshd:journald", "web:/run/ashield-lab/access.log", "syn-capture", "attrib:fanotify", "proc:netlink", "files", "outbound:nft", "hardware:fanotify", "hook:socket", "http_unix:/run/charter-shield/auth.sock", "http:127.0.0.1:8899"]
+PASS fanotify active 
+== SSH ==
+PASS known login 
+MEASURE single-source spray {"reached_password_check": 2, "max_per_account": 1, "tried": 8, "answered": 7, "midstream_timeouts": 0}
+PASS single-source spray limited 2
+MEASURE single-source guessing {"reached_password_check": 2, "max_per_account": 2, "tried": 8, "answered": 7, "midstream_timeouts": 0}
+PASS single-source guessing limited 2
+MEASURE 12 IPs one account {"reached_password_check": 3, "max_per_account": 3, "tried": 12, "answered": 12}
+PASS 12 IPs one account limited 3
+MEASURE 60 tries 20 accounts 4 parallel {"reached_password_check": 7, "max_per_account": 1, "tried": 60, "answered": 60}
+PASS 60 tries 20 accounts 4 parallel limited 7
+PASS storm mode on 
+PASS known source passes during storm 
+PASS key auth from unknown IP passes during storm 
+MEASURE owner with password from new IP during storm {"result": "fail"}
+PASS storm survives restart 
+MEASURE 20 new SSH connections from one IP {"without_meter": 20, "with_meter": 6}
+PASS nft SSH meter limits 
+== stale ==
+PASS SSH stale client warned, not held {"proc": 164, "syn": 6, "auth": 6, "stale": 5}
+PASS no plaintext in state or journal 
+PASS fingerprint key 0600 root 
+== middleware ==
+PASS POST guessing stopped by middleware [401, 401, 401, 429, 429]
+PASS POST stale client not blocked [401, 401, 401, 401, 401, 401]
+== shared IP ==
+PASS login issues device cookie 
+MEASURE verified device behind a banned shared IP {"anonymous": 403, "verified": 200}
+PASS verified device unaffected 
+PASS session valid before revoke 
+PASS forged callback rejected 
+PASS revocation callback invalidates session 
+== attribution ==
+MEASURE file origin {"pid": 61283, "start": 1274171, "uid": 1026, "comm": "python3", "auid": 1026, "lineage": ["python3[61283@1274171]", "sshd-session[61282@1274169]", "sshd-session[61261@1273841]", "sshd[59469@1244865]"], "ssh_peer": "198.51.100.60", "peers": [], "at": 1798620610.732895}
+MEASURE purge evidence {"accounts": [], "files": ["/srv/ashield-lab/www/w/w1798620607.php"], "procs": ["61283@1274171"], "basis": {"/srv/ashield-lab/www/w/w1798620607.php": "recorded:fanotify pid=61283 uid=1026 via ssh session", "61283@1274171": "recorded:lineage uid=1026 via ssh session"}}
+PASS file and process attributed from recorded facts 
+PASS recorded items cleaned 
+== egress ==
+PASS learn mode records destination 
+PASS enable proposed automatically, not applied {"allow": ["203.0.113.201/32"]}
+PASS after approval: learned allowed, others blocked 
+PASS domain entry works 
+PASS domain refresh follows DNS change 
+PASS local proxy port blocked for www-data only 
+PASS D-Bus side door blocked 
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 38 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行。可在設定檔把 hooks.fail_mode 改為 closed；屆時白名單、本機與監看模式仍放行，nginx 請改用 deploy/nginx-shield-failclosed.conf
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+PASS sshd 僅允許金鑰登入（已關閉密碼登入）；分散式攻擊模式的密碼鎖定對金鑰登入不適用
+PASS HMAC 紀錄鏈完整（114 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hardware:fanotify, hook:socket, http_unix:/run/charter-shield/auth.sock, http:127.0.0.1:8899
+PASS www-data 連外管制生效中
+PASS 實測 www-data 連往未允許位址被擋下
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve.Monitor
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve
+PASS www-data 不能使用 /run/systemd/netif/io.systemd.Network
+PASS www-data 不能使用 /run/systemd/io.systemd.Hostname
+PASS www-data 不能使用 /run/cloud-init/share/final-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/config-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/network-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/local-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/final.sock
+PASS www-data 不能使用 /run/cloud-init/share/config.sock
+PASS www-data 不能使用 /run/cloud-init/share/network.sock
+PASS www-data 不能使用 /run/cloud-init/share/local.sock
+PASS www-data 不能使用 /run/ssh-unix-local/socket
+PASS 連外管制開機還原已啟用
+PASS auth_request Unix socket（SO_PEERCRED）：/run/charter-shield/auth.sock
+WARN 舊版 TCP auth_request 127.0.0.1:8899 仍啟用（本機其他帳號可呼叫，建議移轉至 Unix socket /run/charter-shield/auth.sock 後關閉 http_listen）
+PASS 反向代理 / CDN 支援未啟用（直連模式）
+WARN 門檻隨機偏移（jitter）未啟用：攻擊者可依公開預設門檻貼著下方試探
+WARN 權限拆分未啟用（目前以單一 root 行程執行；可啟用 charter-shield-helper.service 拆分特權）
+PASS 電壓介面：核心 lockdown：integrity
+PASS msr 模組封鎖：已設定（/etc/modprobe.d/charter-shield-msr.conf）
+PASS msr 模組目前未載入
+PASS /dev/cpu/*/msr：不存在
+PASS CPU：AuthenticAMD｜QEMU TCG CPU version 2.5+｜微碼 0x1000065｜虛擬機
+PASS Plundervolt 緩解（INTEL-SA-00289）：不適用，Plundervolt（INTEL-SA-00289）針對 Intel 處理器
+WARN EDAC：找不到 /sys/devices/system/edac/mc/*/ce_count，無法偵測 Rowhammer 跡象（沒有 ECC 記憶體或驅動未載入）
+PASS 可疑程序監看（perf 計數器）：未啟用（預設關閉；可在設定檔開啟 hardware.perfmon.enabled）
+DOCTOR SUMMARY pass=41 warn=5 fail=0
+
+PASS doctor 
+OK 114 筆紀錄驗證通過 head=114:1583cf96e973bc1856243644d92bc6fb1265f7d5ed436045a4890972907b709d
+PASS verify-log 
+E2E4 SUMMARY pass=33 fail=0
+E2E04_RC=0

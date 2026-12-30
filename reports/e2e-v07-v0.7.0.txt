@@ -1,0 +1,28 @@
+== v0.7.0 E2E: hardening (a)-(h) ==
+PASS (a) Unix socket auth_request returns 204 for clean peer "HTTP/1.0 204 No Content"
+PASS (a) doctor reports PASS for Unix socket 
+PASS (a) doctor warns on legacy TCP 127.0.0.1:8899 
+PASS (f) jitter_hash present in status (16 hex) "0cf39a4fac7730cb"
+PASS (f) doctor shows jitter hash (never raw thresholds) 
+PASS (b) nft ban6 set has interval + timeout flags 
+PASS (b) IPv6 /64 aggregated and banned in nft 
+PASS (b) nft ban6 contains /64 prefix 
+PASS (b) unban single IPv6 releases /64 ban 
+PASS (c) SYN-only portscan detected 
+PASS (c) SYN-only source NOT banned (anti-spoof) 
+PASS (c) SYN-only source rate-limited instead 
+PASS (d) priv helper socket created 
+PASS (d) priv helper ping & nft_exists succeed 
+PASS (d) priv helper nft_ban applied in kernel 
+PASS (d) priv helper rejects non-allowlisted op 
+PASS (d) systemd service hardening active 
+PASS (e) rotate-log succeeds "已輪替至 log.000001.jsonl"
+PASS (e) rotated archive + active log both exist 
+PASS (e) verify-log passes across rotated files "OK 25 筆紀錄驗證通過 head=25:306dedd2d1aea9d6727aa12f82ae57783fef72d052b3f4ff024044422bd8781e"
+PASS (g) harden --ssh-keys-only passes prereq and creates pending approval "PASS 已確認管理者公鑰：root(1把)\nPASS sshd -t 語法檢查通過\nPASS 系統日誌中有 2398 筆成功的金鑰登入紀錄\nb17fd6"
+PASS (g) ssh_keys_only pending request created 
+PASS (g) sshd drop-in NOT written before approval 
+PASS (g) denied ssh_keys_only leaves sshd untouched 
+PASS (h) status shows pending summary 
+E2E7 SUMMARY pass=25 fail=0
+E2E07_RC=0

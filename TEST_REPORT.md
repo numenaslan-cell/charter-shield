@@ -1,3 +1,28 @@
+# 測試報告（2026-12-30，v0.7.0）
+
+開發方自行測試，無獨立檢驗，未在真實流量上量誤判率。環境為同一台 Debian 13 VM（QEMU TCG，核心 6.12），已開啟 `lockdown=integrity`。
+
+| 項目 | 結果 | 紀錄 |
+|---|---|---|
+| 單元測試 | 137/137 | reports/unit-v0.7.0.txt |
+| v0.7 端對端（a–h） | 25/25 | reports/e2e-v07-v0.7.0.txt |
+| v0.6 端對端 | 18/18 | reports/e2e-v06-v0.7.0.txt |
+| v0.5 端對端 | 27/27 | reports/e2e-v05-v0.7.0.txt |
+| v0.4 端對端 | 33/33 | reports/e2e-v04-v0.7.0.txt |
+| v0.3 端對端 | 62/62 | reports/e2e-v03-v0.7.0.txt |
+| v0.2 回歸 | 61/61 | reports/e2e-v02-v0.7.0.txt |
+| 重開機後服務、nft 表、HMAC 鏈、doctor | 通過；doctor 26 pass / 6 warn / 0 fail | reports/reboot-v0.7.0.txt |
+
+## 說明
+
+- 上述端對端結果是在收窄 `ReadWritePaths` 之後取得：daemon 單元沒有裸的 `/etc`，改列 `-/etc/shadow`。帳號鎖定改為原地改寫既有 `/etc/shadow` 的到期欄位。v0.2 的「approved lock applied」與「unlock restores」在這組設定下通過。
+- v0.7 端對端的前一次（r9）在設定檔尚未存在時啟動，因 `/etc/charter-shield/config.json` 不存在而失敗，不是功能失敗；設定檔存在後重跑為 25/25。
+- 重開機檢查確認服務自動啟動、nft 表存在、紀錄鏈可驗證，且重開機後的 `ReadWritePaths` 仍不含裸 `/etc`。這不是完整的 v0.5 硬體重開機套件重跑。
+- 權限拆分預設關閉，端對端主要驗證的是預設的單一 root daemon；輔助程序的拒絕非白名單操作有包含在 v0.7 套件中。
+- jitter 預設關閉。Cloudflare 相關路徑仍只以本機模擬測試。
+
+---
+
 # 測試報告（2026-12-30，v0.6.0）
 
 開發方自行測試，無獨立檢驗，未在真實流量上量誤判率。環境為同一台 Debian 13 VM（QEMU TCG，核心 6.12），已開啟 `lockdown=integrity`。

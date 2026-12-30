@@ -222,10 +222,13 @@ fanotify 記錄寫入網站檔案的 pid、uid 與譜系。譜系能追到某條
 
 ## 限制
 
+- **v0.7.0 強化與移轉**：nginx `auth_request` 建議改用 Unix socket（`/run/charter-shield/auth.sock`，見 `deploy/nginx-shield-unix.conf`）並將 `hooks.http_listen` 設為空字串；IPv6 預設以 `/64` 彙總與封鎖；純 SYN 掃描只套用限速不封鎖（防偽造 SYN 嫁禍）；支援 HMAC 跨檔輪替、每台安裝門檻隨機偏移（`jitter.enabled`）、審批防淹沒與 `charter-shield harden --ssh-keys-only`（關閉密碼登入後，分散式攻擊模式的密碼鎖定即不適用）。
+
 - 位於 CDN 或反向代理後方的網站需啟用 `proxy` 與 nginx `auth_request` 掛勾才能封鎖真實來源（SSH 與連接埠掃描仍以直接 TCP 對端為準）；選用的 Cloudflare API 封鎖預設關閉、金鑰僅取自環境變數，且僅以本機模擬伺服器驗證，未對真實 Cloudflare 帳號實測。
 - 燈號預設不過期，誤判需人工 waive。
 - 攻擊者可持續觸發分散式攻擊模式，擋住從新地點用密碼登入的人。管理者請備妥金鑰登入或主控台。
-- IPv6 的偵測與封鎖以單一位址計。偽造來源的 SYN 可讓別人被暫時封鎖。
+- IPv6 預設以 `/64` 彙總與封鎖；同一 `/64` 內的其他位址會一起被影響。未完成 TCP 握手、也未出現在應用程式紀錄的純 SYN 掃描只限速、不封鎖，但已完成握手的來源仍可能被封鎖。
+- 權限拆分預設關閉，daemon 仍以單一 root 行程執行。`ProtectSystem=strict` 的可寫路徑不含整棵 `/etc`；帳號鎖定改為原地改寫 `/etc/shadow` 的到期欄位，若寫入中途當機，該檔可能不完整。`audit.keep_files` 會保存，但輪替後的舊紀錄檔不會自動刪除，以免 HMAC 串鏈無法驗證。jitter 預設關閉。
 - 特徵與 User-Agent 可被改掉；慢於門檻的攻擊偵測不到。
 - 拿到 root 的人可以停用憲盾或重寫紀錄。
 - 只測過 Debian 13。

@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 AUTO_ACTIONS = ("log", "rate_limit", "temp_ban", "hold", "guard_account")
 HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress",
              "purge", "egress_on", "egress_enable", "egress_off", "egress_allow", "egress_deny",
-             "review_hardware")
+             "review_hardware", "ssh_keys_only")
 MAX_TEMP_BAN = 86400
 HOST_RULES = ("web_spawn", "reverse_shell", "web_outbound", "tunnel", "webshell_file")
 # 每條規則能提出哪些高風險動作（取決於它手上有什麼目標）
@@ -175,6 +175,23 @@ def validate(cfg):
             raise ConfigError(f"proxy.cloudflare.{uk} 必須使用 https://（或本機測試位址）")
     if cf["cache_file"] and (not cf["cache_file"].startswith("/") or ".." in cf["cache_file"].split("/")):
         raise ConfigError("proxy.cloudflare.cache_file 必須是絕對路徑且不可含 ..")
+    if not 16 <= int(r["ipv6_prefix"]) <= 128:
+        raise ConfigError("response.ipv6_prefix 必須介於 16 與 128 之間")
+    if h["http_unix_socket"] and (not h["http_unix_socket"].startswith("/") or ".." in h["http_unix_socket"].split("/")):
+        raise ConfigError("hooks.http_unix_socket 必須是絕對路徑且不可含 ..")
+    if h["http_group"] and not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", h["http_group"]):
+        raise ConfigError("hooks.http_group 群組名稱不合法")
+    for u in h["allowed_uids"]:
+        if not (u.isascii() and u.isdigit()):
+            raise ConfigError("hooks.allowed_uids 必須為數字 UID 字串")
+    jt = cfg["jitter"]
+    if not 0.0 < float(jt["max_pct"]) <= 0.50:
+        raise ConfigError("jitter.max_pct 必須介於 0 與 0.50 之間")
+    if jt["seed_file"] and (not jt["seed_file"].startswith("/") or ".." in jt["seed_file"].split("/")):
+        raise ConfigError("jitter.seed_file 必須是絕對路徑且不可含 ..")
+    ps = cfg["privilege_split"]
+    if ps["helper_socket"] and (not ps["helper_socket"].startswith("/") or ".." in ps["helper_socket"].split("/")):
+        raise ConfigError("privilege_split.helper_socket 必須是絕對路徑且不可含 ..")
     return cfg
 
 
