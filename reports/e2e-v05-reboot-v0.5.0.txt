@@ -1,0 +1,47 @@
+START 2026-12-30 03:57:41 UTC
+PASS really rebooted
+PASS 開機參數含 lockdown=integrity：0 earlyprintk=ttyS0,115200 consoleblank=0 lockdown=integrity
+PASS 核心 lockdown 為 integrity：none [integrity] confidentiality
+PASS charter-shield 服務開機後執行中
+PASS modprobe msr 被封鎖檔拒絕：modprobe: ERROR: Error running install command '/bin/false' for module msr: retcode 1
+modprobe: ERROR: could not insert 'msr': Invalid argument
+PASS 找到 msr.ko（測試前提）：/lib/modules/6.12.122+deb13-cloud-amd64/kernel/arch/x86/kernel/msr.ko.xz
+PASS 繞過封鎖檔強行載入 msr（測試 lockdown 這一層）
+PASS 強行載入 msr 被偵測並提出審批：{"what": "msr_load", "path": "msr", "pid": 1850, "detail": "執行 modprobe --ignore-install msr", "basis": "recorded:fanotify/exec", "uid": 0, "lineage": ["modprobe[1850@11466]", "python3[1835@11029]", "
+PASS /dev/cpu/0/msr 出現
+PASS lockdown 拒絕寫入 MSR（EPERM）：read 0xc0000103=0x0；write errno=1 EPERM
+PASS 卸載 msr
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 31 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行。可在設定檔把 hooks.fail_mode 改為 closed；屆時白名單、本機與監看模式仍放行，nginx 請改用 deploy/nginx-shield-failclosed.conf
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+PASS sshd 未啟用密碼登入（PasswordAuthentication 與 KbdInteractiveAuthentication 皆為 no），分散式攻擊模式不會擋住金鑰登入
+PASS HMAC 紀錄鏈完整（139 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hardware:fanotify, hook:socket, http:127.0.0.1:8899
+WARN 網頁服務帳號的連外管制未啟用
+PASS auth_request 服務 127.0.0.1:8899
+PASS 電壓介面：核心 lockdown：integrity
+PASS msr 模組封鎖：已設定（/etc/modprobe.d/charter-shield-msr.conf）
+PASS msr 模組目前未載入
+PASS /dev/cpu/*/msr：不存在
+PASS CPU：AuthenticAMD｜QEMU TCG CPU version 2.5+｜微碼 0x1000065｜虛擬機
+PASS Plundervolt 緩解（INTEL-SA-00289）：不適用，Plundervolt（INTEL-SA-00289）針對 Intel 處理器
+WARN EDAC：找不到 /sys/devices/system/edac/mc/*/ce_count，無法偵測 Rowhammer 跡象（沒有 ECC 記憶體或驅動未載入）
+PASS 可疑程序監看（perf 計數器）：未啟用（預設關閉；可在設定檔開啟 hardware.perfmon.enabled）
+DOCTOR SUMMARY pass=24 warn=3 fail=0
+
+PASS doctor 開機後無 FAIL：DOCTOR SUMMARY pass=24 warn=3 fail=0
+PASS HMAC 紀錄鏈完整：OK 139 筆紀錄驗證通過 head=139:264a42da4709e960532685588e73edcc066844b03e15fd5f4e654153c3f221d3
+REBOOT v0.5 13/13
+END 2026-12-30 03:57:50 UTC

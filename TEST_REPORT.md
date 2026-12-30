@@ -1,4 +1,42 @@
-# 測試報告（2026-12-30，v0.4.1）
+# 測試報告（2026-12-30，v0.5.0）
+
+開發方自行測試，無獨立檢驗，未在真實流量上量誤判率。環境為同一台 Debian 13 VM（QEMU TCG，核心 6.12），已開啟 `lockdown=integrity`。
+
+| 項目 | 結果 | 紀錄 |
+|---|---|---|
+| 單元測試 | 122/122 | reports/unit-v0.5.0.txt |
+| v0.5 端對端 | 27/27 | reports/e2e-v05-v0.5.0.txt |
+| v0.5 實際重開機（硬體防線） | 13/13 | reports/e2e-v05-reboot-v0.5.0.txt |
+| v0.4 端對端 | 33/33 | reports/e2e-v04-v0.5.0.txt |
+| v0.4 實際重開機（連外管制） | 7/7 | reports/e2e-v04-reboot-v0.5.0.txt |
+| v0.3 端對端 | 62/62 | reports/e2e-v03-v0.5.0.txt |
+| v0.2 回歸（稍早一輪） | 61/61 | reports/e2e-v02-v0.5.0.txt |
+
+v0.2 回歸是同一天稍早在 lockdown 下執行的，最後一輪沒有重跑；其餘各項為最後一輪結果。單元測試有一項 `test_tail_fifo_and_rotation` 出現未關閉檔案的 ResourceWarning，該項仍通過。
+
+## 重開機與連外管制
+
+重開機後，開機參數仍含 `lockdown=integrity`，`modprobe msr` 被封鎖檔拒絕。測試忽略 modprobe 封鎖設定載入已壓縮的 msr 模組（等同 insmod），憲盾偵測到並提出審批。讀取 TSC_AUX 後嘗試寫回同一個值，核心拒絕寫入，回傳 errno 1（EPERM）。之後成功卸載 msr，HMAC 紀錄鏈驗證通過。
+
+v0.3 稍早一輪為 60/62（reports/e2e-v03-v0.5.0-first.txt），失敗項目是「before: www-data reaches TLS host」與「egress not applied before approval」，原因是 v0.4 測試結束時保留了給重開機測試用的連外管制。修正 v0.3 測試的起始清理後重跑，兩項皆通過，共 62/62。
+
+## doctor 前後比較
+
+- 加固前（較早一輪記錄）：pass=36、warn=5、fail=0（reports/doctor-before-v0.5.0.txt）。警告為掛勾 fail-open、分散式攻擊模式下阻擋陌生來源的密碼登入、lockdown 未開啟、msr 模組未封鎖、沒有 EDAC。
+- 部分調整 doctor 訊息後、仍未開啟加固時：pass=37、warn=4、fail=0（reports/doctor-before2-v0.5.0.txt）。
+- 執行 `charter-shield hardware --harden --lockdown` 並重開機後，在連外管制已啟用的 v0.4 測試狀態下：pass=40、warn=2、fail=0。剩下掛勾為 fail-open，以及沒有 EDAC。各輪檢查項目與執行狀態不同，通過數不能直接比較。
+- v0.4 重開機測試的最後一步會關閉連外管制，因此其後的 v0.5 硬體重開機測試中 doctor 為 pass=24、warn=3、fail=0，多出「網頁服務帳號的連外管制未啟用」。
+
+## 未能實測
+
+- 沒有 PMU：perfmon 只用模擬的計數器資料做單元測試，未在真實硬體上實測。
+- VM 沒有 ECC／EDAC：doctor 回報無法偵測 Rowhammer 跡象；EDAC 錯誤暴增只能以模擬資料測試。
+- VM 的 CPU 顯示為 AuthenticAMD，不是 Intel：Plundervolt 標為不適用，未在 Intel 處理器上實測。
+- 沒有在實體主機上測試，也沒有測試實體接觸或真實的硬體故障。
+
+---
+
+# 前一版測試報告（2026-12-30，v0.4.1）
 
 開發方自行測試，無獨立檢驗，未在真實流量上量誤判率。環境為同一台 Debian 13 VM。
 

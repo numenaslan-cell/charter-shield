@@ -1,4 +1,6 @@
-# 憲盾 Charter Shield v0.4.1
+# 憲盾 Charter Shield v0.5.0
+
+[![CI](https://github.com/numenaslan-cell/charter-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/charter-shield/actions/workflows/ci.yml)
 
 [English](README.en.md)
 
@@ -75,6 +77,7 @@ charter-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egre
 charter-shield request <egress_on|egress_off> <帳號>
 charter-shield request <egress_allow|egress_deny> <帳號>,<IP、網段或網域>
 charter-shield egress-learn [帳號]      # 查看學到的目的地；指定帳號則提出啟用審批
+charter-shield hardware [--harden [--lockdown]]   # 硬體防線檢查；--harden 封鎖 msr 模組；--lockdown 另在 grub 加入 lockdown=integrity
 charter-shield report-login <ip> <user> <ok|fail> [--service web]
 ```
 
@@ -205,6 +208,18 @@ fanotify 記錄寫入網站檔案的 pid、uid 與譜系。譜系能追到某條
 ### 應用程式整合
 範例在 `examples/`。`hooks.callbacks` 填本機網址，清理獲准時會 POST 撤銷事件，標頭 `X-Shield-Signature` 是以 `/var/lib/charter-shield/callback.key` 計算的 HMAC-SHA256。請把該金鑰安全地交給應用程式。
 
+## 0.5 硬體防線
+
+- `doctor` 會檢查：核心 lockdown 狀態、msr 模組是否以 modprobe.d 封鎖、msr 是否已載入或編進核心、`/dev/cpu/*/msr` 是否存在、CPU 廠牌與微碼版本、Plundervolt（INTEL-SA-00289）緩解是否能確認、EDAC 修正錯誤計數是否可讀。資訊不足時回報「無法判定」或「無法偵測」。
+- `charter-shield hardware --harden` 寫入 `/etc/modprobe.d/charter-shield-msr.conf`，下次開機起不載入 msr。不覆蓋既有檔案。預設不修改開機設定；加上 `--lockdown` 才會寫入 `/etc/default/grub.d/zz-charter-shield-lockdown.cfg` 並執行 `update-grub`，重新開機後啟用 lockdown=integrity，這項變更會被硬體防線記錄並提出審批。msr 編進核心時封鎖無效。
+- Plundervolt 的緩解是 BIOS 在開機時鎖住電壓介面，Linux 沒有不讀 MSR 就能確認的方法，所以即使在實體 Intel 主機上也回報「無法判定」；虛擬機內看到的微碼由宿主提供，同樣無法判定。
+- ECC 修正錯誤在 `hardware.edac_window_seconds` 內增加達 `hardware.edac_spike_threshold` 次時，寫入 HMAC 紀錄 `hardware_alert`。
+- 載入 msr 模組、開啟 `/dev/cpu/*/msr`、修改開機設定（`/etc/default/grub`、`/etc/default/grub.d`、`/boot/grub/grub.cfg`、`/boot/grub2/grub.cfg`、`/etc/kernel/cmdline`）時，提出 `review_hardware` 審批（批准只表示已知悉，不變更系統），並把歸屬主體的附則位 4「不越界」熄滅。主體是程序所屬 SSH 連線的來源 IP；找不到時記為 `proc:PID@啟動時間`，沒有程序紀錄時記為 `local:unknown`。
+- 修改開機設定以 fanotify 監看，可記下寫入的程序。實測這台 Debian 13 核心的 fanotify 不會對 `/dev/cpu/*/msr` 這類字元裝置送出開啟事件，所以改為每 `hardware.poll_seconds` 秒掃描 `/proc/*/fd`，找出開著 MSR 裝置的程序；開啟時間短於輪詢間隔的可能漏掉。載入 msr 模組由程序執行事件與 `/sys/module/msr` 狀態判斷；`modprobe -r` 卸載不算。看不到程序時主體記為 `local:unknown`。
+- 來自管理者白名單或本機位址的 SSH 連線不扣該位址的燈號，改記在程序上，避免把管理者鎖在外面。合法的系統更新也會修改開機設定，需人工判斷。
+- 選用的「可疑程序」監看（預設關閉，`hardware.perfmon.enabled`）：以 `perf_event_open` 讀取每個程序的硬體快取未命中與快取參照計數，連續 `samples` 次取樣同時超過 `min_misses_per_sec` 與 `min_miss_ratio` 時，寫入 HMAC 紀錄 `hardware_warn`。只記錄、亮警告，不扣燈號、不提出審批、不做任何自動處置。沒有 PMU（常見於虛擬機與雲端主機）時，啟動時寫入 `hardware_warn` 並註明「無法偵測」，doctor 也會這樣回報。
+- 可疑程序監看的限制：只看快取未命中，會把吃記憶體的正常程式誤判為可疑；門檻調高可減少誤報，但較慢的攻擊會漏掉。只反覆敲同一個位置的攻擊手法可以躲過這類以計數器為基礎的偵測（參見 FlipShield，DRAMSec 2026；ANVIL，ASPLOS 2016）。預設門檻未經校正。本功能只以假的計數器資料做過單元測試，**未在真實硬體上實測**。
+
 ## 限制
 
 - 不支援位於 CDN 或反向代理後方的網站。
@@ -214,6 +229,16 @@ fanotify 記錄寫入網站檔案的 pid、uid 與譜系。譜系能追到某條
 - 特徵與 User-Agent 可被改掉；慢於門檻的攻擊偵測不到。
 - 拿到 root 的人可以停用憲盾或重寫紀錄。
 - 只測過 Debian 13。
+
+### 硬體與 root 權限的前提
+
+憲盾和 Messiahs 一樣，前提是這台主機的硬體與作業系統可信。
+
+- 實體接觸：能拿到機器、拆開並改動硬體的人，軟體擋不住。例如 2022 年 Black Hat 發表的 Starlink 用戶終端研究（[KULeuven-COSIC/Starlink-FI](https://github.com/KULeuven-COSIC/Starlink-FI)），是在研究者自己持有的終端上焊接晶片、以電壓故障跳過安全開機；這需要實體接觸，不能遠端進行。
+- 硬體設計缺陷：燒在晶片裡、無法以更新修補的問題，軟體無法修正。
+- 以軟體調整電壓（Plundervolt、CLKSCREW）：需要 root 或核心權限。憲盾的硬體防線只能檢查與提高這條路的門檻（lockdown、封鎖 msr 模組、偵測開啟 `/dev/cpu/*/msr`），不能保證擋住已取得 root 的人。
+- Rowhammer：不需 root 也可能觸發。伺服器的 ECC 記憶體能修正大部分單位元翻轉；憲盾只能在有 EDAC 計數器時，對修正錯誤暴增發出警報，沒有 EDAC 時回報「無法偵測」。
+- 已經取得 root 的人可以停掉這些檢查、改掉 modprobe 設定或紀錄。硬體防線是提高門檻與留下紀錄，不是硬體信任根。
 
 ## 測試
 

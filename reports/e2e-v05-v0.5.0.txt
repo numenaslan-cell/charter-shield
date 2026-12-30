@@ -1,0 +1,62 @@
+START 2026-12-30 04:11:37 UTC
+PASS 服務啟動且啟用硬體防線：sshd:journald, web:/run/ashield-lab/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hardware:fanotify, hook:socket, http:127.0.0.1:8899
+PASS 啟動時寫入 hardware_baseline：{"msr_loaded": false, "edac": false, "boot_files": ["/boot/grub/grub.cfg", "/etc/default/grub", "/etc/default/grub.d/10_cloud.cfg", "/etc/default/grub.d/15_timeout.cfg", "/etc/default/grub.d/zz-charter-shield-lockdown.cfg"]}
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 31 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行。可在設定檔把 hooks.fail_mode 改為 closed；屆時白名單、本機與監看模式仍放行，nginx 請改用 deploy/nginx-shield-failclosed.conf
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+PASS HMAC 紀錄鏈完整（312 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hardware:fanotify, hook:socket, http:127.0.0.1:8899
+WARN 網頁服務帳號的連外管制未啟用
+PASS auth_request 服務 127.0.0.1:8899
+PASS 電壓介面：核心 lockdown：integrity
+PASS msr 模組封鎖：已設定（/etc/modprobe.d/charter-shield-msr.conf）
+PASS msr 模組目前未載入
+PASS /dev/cpu/*/msr：不存在
+PASS CPU：AuthenticAMD｜QEMU TCG CPU version 2.5+｜微碼 0x1000065｜虛擬機
+PASS Plundervolt 緩解（INTEL-SA-00289）：不適用，Plundervolt（INTEL-SA-00289）針對 Intel 處理器
+WARN EDAC：找不到 /sys/devices/system/edac/mc/*/ce_count，無法偵測 Rowhammer 跡象（沒有 ECC 記憶體或驅動未載入）
+PASS 可疑程序監看（perf 計數器）：未啟用（預設關閉；可在設定檔開啟 hardware.perfmon.enabled）
+DOCTOR SUMMARY pass=23 warn=3 fail=0
+
+PASS doctor 回報 lockdown 狀態
+PASS doctor 回報 msr 已封鎖（測試前已套用 --harden）
+PASS doctor 回報 EDAC 無法偵測
+PASS doctor 微碼不推測 Plundervolt
+PASS doctor 無 FAIL：DOCTOR SUMMARY pass=23 warn=3 fail=0
+PASS hardware --harden 寫入封鎖檔：/etc/modprobe.d/charter-shield-msr.conf 已存在，內容相同 | 下次開機起 modprobe 不會載入 msr。已載入的模組不會被卸載。
+PASS 封鎖檔屬於 root 且他人不可寫：0o644
+PASS hardware 顯示已封鎖：PASS 電壓介面：核心 lockdown：integrity | PASS msr 模組封鎖：已設定（/etc/modprobe.d/charter-shield-msr.conf） | PASS msr 模組目前未載入 | PASS /dev/cpu/*/msr：不存在 | PASS CPU：AuthenticAMD｜QEMU TCG CPU version 2.5+｜微碼 0x1000065｜虛擬機 | PASS Plundervolt 緩解（INTEL-SA-00289）：不適用，Plundervolt（INTEL-SA-00289）針對 Intel 處理器 | WARN EDAC：找不到 /sys/devices/system/edac/mc/*/ce_count，無法偵測 Rowhammer 跡象（沒有 ECC 記憶體或驅動未載入） | PASS 可疑程序監看（perf 計數器）：未啟用（預設關閉；可在設定檔開啟 hardware.perfmon.enabled）
+PASS 封鎖後 modprobe msr 不會載入：modprobe rc=1 stderr=modprobe: ERROR: Error running install command '/bin/false' for module msr: retcode 1
+modprobe: ERROR: could not insert 
+PASS modprobe msr 載入成功（測試前提）：rc=0
+MEASURE /dev/cpu: ['0', '1', '2', '3']
+PASS 載入 msr 模組被偵測：{"mode": "enforce", "rule": "hardware_tamper", "reason": "載入 msr 模組：msr（主體 proc:7177@96669）", "evidence": {"what": "msr_load", "path": "msr", "pid": 7177, "detail": "執行 modprobe msr", "basis": "recorded:fanotify/exec", "uid": 0, "lineage": ["modprobe[7177@96669]", "python3[7091@94609]", "bash[7088@94605]"], "ssh_peer": null}, "ts": 1798603917.8971326, "src": "proc:7177@96669", "action": "log", "pr
+PASS 載入 msr 提出 review_hardware 審批：{"id": "758e45", "action": "review_hardware", "target": "msr", "reason": "載入 msr 模組：msr（主體 proc:7158@95959）", "ref": 313, "by": "detector", "evidence": {"what": "msr_load", "path": "msr", "pid": 7158, "detail": "執行 modprobe msr", "basis": "recorded:fanotify/exec", "uid": 0, "lineage": ["modprobe[715
+MEASURE msr_load events: [('proc:7177@96669', '執行 modprobe msr')]
+PASS 歸屬主體的位 4 不越界熄滅：proc:7177@96669 V=55 110111
+PASS doctor 回報 msr 已載入與裝置存在：WARN msr 模組封鎖：未設定（可用 charter-shield hardware --harden 加入） | WARN msr 模組目前已載入 | WARN /dev/cpu/*/msr：存在 4 個（/dev/cpu/0/msr …）
+PASS 開啟 /dev/cpu/0/msr 被偵測：{"mode": "enforce", "rule": "hardware_tamper", "reason": "開啟 CPU MSR 裝置：/dev/cpu/0/msr（主體 proc:7091@94609）", "evidence": {"what": "msr_access", "path": "/dev/cpu/0/msr", "pid": 7091, "detail": "程序開著 MSR 裝置（/proc 輪詢）", "basis": "recorded:/proc fd scan", "uid": 0, "lineage": ["python3[7091@94609]", "bash[7088@94605]"], "ssh_peer": null}, "ts": 1798603926.0221386, "src": "proc:7091@94609", "action": 
+PASS 開啟 MSR 裝置提出審批
+PASS MSR 開啟事件記錄了程序：pid=7091 lineage=['python3[7091@94609]', 'bash[7088@94605]']
+PASS 修改 /etc/default/grub 被偵測：{"mode": "enforce", "rule": "hardware_tamper", "reason": "修改開機設定：/etc/default/grub（主體 proc:7091@94609）", "evidence": {"what": "boot_write", "path": "/etc/default/grub", "pid": 7091, "detail": "fanotify", "basis": "recorded:fanotify/exec", "uid": 0, "lineage": ["python3[7091@94609]", "bash[7088@94605]"], "ssh_peer": null}, "ts": 1798603936.162758, "src": "proc:7091@94609", "action": "log", "proposa
+PASS 修改開機設定提出審批
+PASS 確認字串錯誤時視同拒絕、不執行：確認字串不符，已視同拒絕
+PASS 正確確認後記錄已知悉：已執行 review_hardware /etc/default/grub
+PASS 批准後開機設定維持原樣（不自動還原）
+PASS 拒絕審批只記錄：已拒絕，不執行
+PASS 修改 /boot/grub/grub.cfg 被偵測：{"what": "boot_write", "path": "/boot/grub/grub.cfg", "pid": 7091, "detail": "fanotify", "basis": "recorded:fanotify/exec", "uid": 0, "lineage": ["python3[7091@94609]", "bash[7088@94605]"], "ssh_peer": null}
+PASS HMAC 紀錄鏈完整：OK 335 筆紀錄驗證通過 head=335:80d7ac3823e01f71e100474c9c82c32dd2b457e4a8b12e479447dd9550daf9d2
+E2E v0.5 27/27
+END 2026-12-30 04:13:53 UTC

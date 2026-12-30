@@ -1,12 +1,12 @@
 """常駐程式：收集事件 → 偵測 → 閘門。單一執行緒處理，CLI 透過 root 專用 socket 下指令。"""
 import grp, json, os, queue, signal, socket, stat, struct, sys, threading, time
-from . import VERSION, attrib, collect, config, hooks, integrity
+from . import VERSION, attrib, collect, config, hardware, hooks, integrity, perfmon
 from .auditlog import AuditLog, LogError
-from .detect import Detector, _norm_path
+from .detect import Detection, Detector, _norm_path
 from .util import cap, clean_str, read_private, write_all
 from .firewall import Egress, Nft, NullFirewall
 from collections import defaultdict
-from .gate import Gate, Host, Refused, proc_start
+from .gate import Gate, Host, Refused, proc_start, proc_comm
 
 
 class Paths:
@@ -122,6 +122,40 @@ class Daemon:
             self.active.append("files")
             if self.observe:
                 self.active.append("outbound:nft")
+        self.hw = None
+        hc = self.cfg["hardware"]
+        if hc["enabled"]:
+            self.hwq = queue.Queue(maxsize=10000)
+            self.hw_watch = hardware.Watch(self.hwq, tuple(hc["boot_paths"]))
+            self.hw_boot = hardware.boot_snapshot(tuple(hc["boot_paths"]))
+            self.hw_msr = hardware.msr_loaded()
+            self.hw_spike = hardware.Spike(hc["edac_window_seconds"], hc["edac_spike_threshold"])
+            self.hw_edac = hardware.edac()[0]
+            self.hw_recent = {}
+            self.hw_exec = None
+            self.hw_fds = set()
+            self.hw_fd_next = 0
+            self.hw_next = 0
+            if self.lin is None:
+                self.lin = attrib.Lineage()
+            self.hw = True
+            self.active.append("hardware:" + ("fanotify" if self.hw_watch.live else "poll-only"))
+            self.log.write("hardware_baseline", msr_loaded=self.hw_msr, edac=self.hw_edac,
+                           boot_files=sorted(k for k, v in self.hw_boot.items() if v is not None))
+        self.pm = None
+        pc = hc.get("perfmon", {})
+        if pc.get("enabled"):
+            ok, why = perfmon.pmu_available()
+            if ok:
+                self.pm = {"counters": {}, "next": 0.0, "last": None,
+                           "tracker": perfmon.SuspectTracker(pc["min_misses_per_sec"], pc["min_miss_ratio"], int(pc["samples"]))}
+                self.active.append("perfmon")
+                self.log.write("hardware_baseline", what="perfmon_started", interval_seconds=pc["interval_seconds"],
+                               reason="可疑程序監看已啟用：只記錄，不自動處置")
+            else:
+                self.active.append("perfmon:unavailable")
+                self.log.write("hardware_warn", what="perfmon_unavailable", level="warn",
+                               reason="可疑程序監看：無法偵測（" + why + "）")
         os.makedirs(paths.run, exist_ok=True)
         st = os.lstat(paths.run)
         if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.geteuid():
@@ -257,7 +291,7 @@ class Daemon:
 
     def _subj(self, s):
         from .util import norm_ip
-        return s if s.startswith(("acct:", "dev:")) else norm_ip(s)
+        return s if s.startswith(("acct:", "dev:", "proc:", "local:")) else norm_ip(s)
 
     def command(self, req):
         if not isinstance(req, dict):
@@ -340,6 +374,9 @@ class Daemon:
                 ev[2].put({"ok": False, "msg": f"錯誤：{e}"})
             return
         self.counts[kind] = self.counts.get(kind, 0) + 1
+        if kind == "proc" and self.hw and len(ev) >= 7 and hardware.msr_command(ev[6], ev[5]):
+            self.hw_exec = (time.time(), ev[2])
+            self.hw_tamper("msr_load", "msr", ev[2], "執行 " + " ".join(ev[6])[:200])
         try:
             ds = getattr(self.det, kind)(*ev[1:])
         except (ValueError, TypeError, IndexError, ZeroDivisionError, OverflowError) as e:
@@ -552,6 +589,127 @@ class Daemon:
                     print(f"網域更新失敗：{e}", file=sys.stderr)
             threading.Thread(target=work, daemon=True).start()
 
+    # ---------- 硬體防線 ----------
+    def hw_subject(self, pid):
+        """回傳 (燈號主體, 事實)。SSH 連線來的程序記在該來源 IP；否則記在程序本身。"""
+        if not pid:
+            return "local:unknown", {}
+        try:
+            f = self.lin.facts(pid) if self.lin else {}
+        except Exception:
+            f = {}
+        if f.get("ssh_peer"):
+            try:
+                shielded = self.gate._shielded(f["ssh_peer"])
+            except ValueError:
+                shielded = False
+            if not shielded:
+                return f["ssh_peer"], f
+            f = dict(f, shielded_peer=f["ssh_peer"])   # 管理者白名單來源不扣燈號，改記在程序上
+        if f.get("start") is not None:
+            return f"proc:{pid}@{f['start']}", f
+        return f"proc:{pid}", f
+
+    def hw_tamper(self, what, target, pid, detail):
+        now = time.time()
+        subj, f = self.hw_subject(pid)
+        key = (what, target, subj)
+        if now - self.hw_recent.get(key, -1e18) < 60:
+            return
+        self.hw_recent = {k: v for k, v in self.hw_recent.items() if now - v < 60}
+        self.hw_recent[key] = now
+        names = {"msr_load": "載入 msr 模組", "msr_access": "開啟 CPU MSR 裝置", "boot_write": "修改開機設定"}
+        basis = ("recorded:/proc fd scan" if detail.startswith("程序開著") else "recorded:fanotify/exec") if pid else "unknown:no process record"
+        ev = {"what": what, "path": target, "pid": pid, "detail": detail[:300], "basis": basis,
+              "uid": f.get("uid"), "lineage": f.get("lineage", []), "ssh_peer": f.get("ssh_peer")}
+        d = Detection("hardware_tamper", f"hw:{what}:{target}:{subj}", f"{names[what]}：{target}（主體 {subj}）",
+                      ev, now, subj, "log", proposals=[("review_hardware", target)])
+        self.counts["hardware"] = self.counts.get("hardware", 0) + 1
+        self.gate.handle_all([d])
+
+    def hw_poll(self, mono):
+        paths = tuple(self.cfg["hardware"]["boot_paths"])
+        if self.hw_watch.fd >= 0:
+            self.hw_watch.mark()
+        while True:
+            try:
+                ts, what, path, pid = self.hwq.get_nowait()
+            except queue.Empty:
+                break
+            self.hw_tamper(what, path, pid, "fanotify")
+        loaded = hardware.msr_loaded()
+        if loaded and self.hw_msr is False:
+            if self.hw_exec and time.time() - self.hw_exec[0] < 60:
+                pass       # 已由 modprobe/insmod 的執行事件記錄並歸屬
+            else:
+                self.hw_tamper("msr_load", "msr", None, "msr 模組從未載入變為已載入")
+        if loaded is not None:
+            self.hw_msr = loaded
+        holders = hardware.msr_fd_holders()
+        cur = set()
+        for pid, path in holders:
+            start = proc_start(pid)
+            cur.add((pid, start))
+            if (pid, start) not in self.hw_fds:
+                self.hw_tamper("msr_access", path, pid, "程序開著 MSR 裝置（/proc 輪詢）")
+        self.hw_fds = cur
+        snap = hardware.boot_snapshot(paths)
+        for c in hardware.boot_changes(self.hw_boot, snap):
+            if not any(k[0] == "boot_write" and (c == k[1] or c.startswith(k[1].rstrip("/") + "/") or k[1].startswith(c.rstrip("/") + "/"))
+                       for k in self.hw_recent):
+                self.hw_tamper("boot_write", c, None, "內容雜湊改變")
+        self.hw_boot = snap
+        ok, total, detail = hardware.edac()
+        if ok:
+            delta = self.hw_spike.update(mono, total)
+            if delta is not None:
+                self.log.write("hardware_alert", what="edac_ce_spike", corrected=total, increase=delta,
+                               window_seconds=self.cfg["hardware"]["edac_window_seconds"], controllers=detail,
+                               reason="ECC 修正錯誤在觀察期間內暴增，可能是記憶體故障或 Rowhammer 類活動，需人工判讀")
+        elif self.hw_edac:
+            self.log.write("hardware_alert", what="edac_unavailable", reason="EDAC 計數器消失，無法偵測")
+        self.hw_edac = ok
+
+    def pm_poll(self, mono):
+        """選用的可疑程序監看：只寫 HMAC 紀錄 hardware_warn，不扣燈號、不提出處置。"""
+        pc = self.cfg["hardware"]["perfmon"]
+        pm = self.pm
+        prev, pm["last"] = pm["last"], mono
+        elapsed = None if prev is None else mono - prev
+        alive = set()
+        pids = sorted(int(p) for p in os.listdir("/proc") if p.isdigit())[: int(pc["max_processes"]) * 4]
+        for pid in pids:
+            if len(alive) >= int(pc["max_processes"]):
+                break
+            start = proc_start(pid)
+            if start is None:
+                continue
+            key = (pid, start)
+            c = pm["counters"].get(key)
+            if c is None:
+                try:
+                    c = perfmon.ProcCounters(pid)
+                except OSError:
+                    continue
+                pm["counters"][key] = c
+            alive.add(key)
+            try:
+                d = c.delta()
+            except OSError:
+                c.close(); pm["counters"].pop(key, None); alive.discard(key)
+                continue
+            if d is None or not elapsed:
+                continue
+            hit = pm["tracker"].update(key, d[0], d[1], elapsed)
+            if hit:
+                self.log.write("hardware_warn", what="perfmon_suspect", level="warn", subject=f"proc:{pid}@{start}",
+                               comm=proc_comm(pid), misses_per_sec=hit["misses_per_sec"], miss_ratio=hit["miss_ratio"],
+                               samples=hit["samples"],
+                               reason="程序的快取未命中持續偏高，可能是 Rowhammer 類活動，也可能是吃記憶體的正常程式；只記錄，需人工判讀")
+        for key in [k for k in pm["counters"] if k not in alive]:
+            pm["counters"].pop(key).close()
+        pm["tracker"].forget(alive)
+
     def run(self):
         stop = []
         signal.signal(signal.SIGTERM, lambda *_: stop.append(1))
@@ -599,6 +757,18 @@ class Daemon:
                     self.writer.mark()
                 for p, owner in self.files.poll():
                     self.dispatch(("newfile", now, p, owner))
+            if self.hw and mono >= self.hw_next:
+                self.hw_next = mono + self.cfg["hardware"]["poll_seconds"]
+                try:
+                    self.hw_poll(mono)
+                except Exception as e:
+                    print(f"硬體防線檢查失敗：{e!r}", file=sys.stderr)
+            if self.pm and mono >= self.pm["next"]:
+                self.pm["next"] = mono + pc_interval(self)
+                try:
+                    self.pm_poll(mono)
+                except Exception as e:
+                    print(f"可疑程序監看失敗：{e!r}", file=sys.stderr)
             if mono >= getattr(self, "next_up", 0):
                 self.next_up = mono + min(60, self.cfg["egress"]["refresh_seconds"])
                 self.egress_upkeep()
@@ -622,3 +792,7 @@ def main():
     except (LogError, config.ConfigError, PermissionError) as e:
         print(f"charter-shield 停止：{e}", file=sys.stderr)
         sys.exit(78)
+
+
+def pc_interval(d):
+    return d.cfg["hardware"]["perfmon"]["interval_seconds"]
