@@ -10,7 +10,7 @@
 | v0.3 端對端 | 62/62 | reports/e2e-v0.4.1-v03suite.txt |
 | v0.2 回歸 | 61/61 | reports/e2e-v0.4.1-v02suite.txt |
 
-第一次重開機測試為 6/7（reports/e2e-v0.4.1-reboot-first.txt）：實際連線有被擋，但 doctor 的計數檢查失敗，推測是規則表剛好重建。修正後重跑 v0.4 端對端與重開機。v0.3 與 v0.2 兩組是在這項 doctor 修正之前跑的。tests/gaps*.py 的輸出與 0.4.0 相同。
+第一次重開機測試為 6/7（reports/e2e-v0.4.1-reboot-first.txt）：實際連線有被擋，但 doctor 的計數檢查失敗，推測是規則表剛好重建。修正後重跑 v0.4 端對端與重開機。v0.3 與 v0.2 兩組是在這項 doctor 修正之前跑的。tests/gaps*.py 的輸出與 0.4.0 相同。端對端測試之後，為處理 CodeQL 警示又改了 Python 範例的指紋算法與測試接收端的綁定位址，這兩處只重跑單元測試。
 
 ---
 

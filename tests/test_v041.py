@@ -185,6 +185,8 @@ class V41(unittest.TestCase):
         s._ask = lambda **k: got.update(k)
         s.check(IP, "u" * 9000); self.assertEqual(len(got["user"]), 128)
         self.assertFalse(s.on_callback(b"{}", "é"))
+        s.report(IP, "u", False, "pw"); fp = got["pwfp"]
+        s.report(IP, "u", False, "pw"); self.assertEqual(fp, got["pwfp"]); self.assertEqual(len(fp), 64)
 
     # 資源
     def test_detector_caps(self):

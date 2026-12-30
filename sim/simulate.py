@@ -100,10 +100,13 @@ def main():
         r = get(src, f"/{'slogin' if a.sync else 'login'}?u={u}", 8081, 8 if a.sync else 1.5)
         return None if r == 429 else r
     if w == "sink":
-        s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(("0.0.0.0", 4444)); s.listen(50)
-        keep = []
+        import select
+        socks, keep = [], []
+        for host in ("198.51.100.200", "198.51.100.201", "203.0.113.200"):
+            s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind((host, 4444)); s.listen(50); socks.append(s)
         while True:
-            keep.append(s.accept()[0]); keep = keep[-50:]
+            for s in select.select(socks, [], [])[0]:
+                keep.append(s.accept()[0]); keep = keep[-50:]
     if w == "ping":
         r = {"reachable": get(a.src, "/", timeout=2) == 200}
     elif w == "spray":

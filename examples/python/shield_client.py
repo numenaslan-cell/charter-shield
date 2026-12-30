@@ -32,7 +32,7 @@ class Shield:
     def report(self, ip, user, ok, password="", device=""):
         m = {"op": "report", "ip": ip, "user": user[:128], "success": bool(ok), "device": device[:256]}
         if not ok and password:      # 只送指紋，不送密碼
-            m["pwfp"] = hmac.new(self.fp_key, user.encode("utf-8", "replace") + b"\0" + password.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
+            m["pwfp"] = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8", "replace"), self.fp_key + user.encode("utf-8", "replace"), 100_000).hex()
         return self._ask(**m)
 
     @staticmethod

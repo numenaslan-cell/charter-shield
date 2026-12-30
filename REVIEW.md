@@ -46,6 +46,7 @@
 | 35 | 效能 | 每寫一筆就重讀並雜湊整份紀錄兩次 | 平時檢查長度、尾端與錨點，每 60 秒完整驗證 | test_log_write_is_incremental、test_log_tamper_detected |
 | 36 | 效能 | 重複解析時間、statistics 較慢、冷卻中仍重算 | 快取、改寫計算、略過冷卻中的計算 | test_perf_helpers |
 | 37 | 自我檢查 | doctor 實測連外時若規則表剛好重建、計數歸零，會誤報失敗（推測原因） | 一併檢查送出是否被核心拒絕 | test_probe_survives_counter_reset |
+| 38 | CodeQL | 範例的密碼指紋用快速雜湊；測試接收端綁 0.0.0.0 | Python 範例改用 PBKDF2-HMAC-SHA256；接收端只綁測試位址 | test_client_truncates |
 
 確認原本就沒問題的部分：外部指令都用參數陣列，不經 shell；ctl socket 0600 並核對對端 uid；kill_process 已用 pidfd；sshd 解析已從行尾比對；確認字串逐字比對；高風險動作不能由設定改成自動。
 
