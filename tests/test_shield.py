@@ -1,11 +1,11 @@
 import json, os, random, shutil, sys, tempfile, unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from shield import collect, config, integrity
-from shield.auditlog import AuditLog, LogError
-from shield.detect import Detector, redact
-from shield.firewall import NullFirewall
-from shield.gate import Gate, Refused
+from charter_shield import collect, config, integrity
+from charter_shield.auditlog import AuditLog, LogError
+from charter_shield.detect import Detector, redact
+from charter_shield.firewall import NullFirewall
+from charter_shield.gate import Gate, Refused
 
 CFG = {"admin_allowlist": ["192.0.2.250"], "protected_accounts": ["root", "boss"]}
 
@@ -240,8 +240,8 @@ class T(unittest.TestCase):
         self.assertEqual(integrity.check(root, pin), [])
         with open(root / "CONSTITUTION.md", "a") as f: f.write("x")
         self.assertEqual(len(integrity.check(root, pin)), 1)
-        with open(root / "shield/gate.py", "a") as f: f.write("#")
-        (root / "shield/extra.py").write_text("")
+        with open(root / "charter_shield/gate.py", "a") as f: f.write("#")
+        (root / "charter_shield/extra.py").write_text("")
         self.assertEqual(len(integrity.check(root, pin)), 3)
 
 

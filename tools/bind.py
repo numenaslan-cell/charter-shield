@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
-from shield.integrity import MARK, bound_files, sha
+from charter_shield.integrity import MARK, bound_files, sha
 doc = root / "CONSTITUTION.md"
 t = doc.read_text(encoding="utf-8")
 head = t[:t.index(MARK)]

@@ -10,17 +10,26 @@ FAN_CLOSE_WRITE, FAN_EVENT_ON_CHILD = 0x8, 0x08000000
 
 def ppid(pid):
     try:
-        with open(f"/proc/{pid}/stat") as f:
+        with open(f"/proc/{pid}/stat", errors="replace") as f:
             return int(f.read().rsplit(")", 1)[1].split()[1])
     except (OSError, IndexError, ValueError):
         return 0
 
 
+def _real_sshd(pid):
+    """程序名稱可自行更改，所以核對執行檔確實是系統的 sshd。"""
+    try:
+        exe = os.readlink(f"/proc/{pid}/exe")
+    except OSError:
+        return False
+    return exe.startswith(("/usr/sbin/sshd", "/usr/lib/openssh/sshd", "/usr/libexec/openssh/sshd", "/usr/lib/ssh/sshd"))
+
+
 def ssh_peer(pid):
     """若程序譜系上有 sshd 連線，回傳該連線的遠端位址。"""
-    out = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, timeout=5).stdout
+    out = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, errors="replace", timeout=5).stdout
     for line in out.splitlines():
-        if f"pid={pid}," in line:
+        if f'"sshd",pid={pid},' in line or f'"sshd-session",pid={pid},' in line:
             try:
                 return norm_ip(line.split()[3].rsplit(":", 1)[0].strip("[]"))
             except (ValueError, IndexError):
@@ -29,7 +38,7 @@ def ssh_peer(pid):
 
 
 def peers(pid):
-    out = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, timeout=5).stdout
+    out = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, errors="replace", timeout=5).stdout
     res = set()
     for line in out.splitlines():
         if f"pid={pid}," in line:
@@ -49,7 +58,7 @@ class Lineage:
 
     def note(self, pid):
         try:
-            with open(f"/proc/{pid}/stat") as f:
+            with open(f"/proc/{pid}/stat", errors="replace") as f:
                 raw = f.read()
             comm = raw[raw.index("(") + 1:raw.rindex(")")]
             rest = raw.rsplit(")", 1)[1].split()
@@ -73,7 +82,7 @@ class Lineage:
             if not r:
                 break
             chain.append(f"{r[2]}[{cur}@{r[0]}]")
-            if r[2].startswith("sshd") and peer is None:
+            if r[2].startswith("sshd") and peer is None and _real_sshd(cur):
                 peer = ssh_peer(cur)
             cur = r[1]
         try:
@@ -108,7 +117,7 @@ class Writer:
             for d, _, _ in os.walk(r):
                 if d in self.marked or len(self.marked) > 8000:
                     continue
-                if self.libc.fanotify_mark(self.fd, 1, FAN_CLOSE_WRITE | FAN_EVENT_ON_CHILD, -100, d.encode()) == 0:
+                if self.libc.fanotify_mark(self.fd, 1, FAN_CLOSE_WRITE | FAN_EVENT_ON_CHILD, -100, os.fsencode(d)) == 0:
                     self.marked.add(d)
 
     def _loop(self):

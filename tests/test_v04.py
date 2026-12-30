@@ -6,8 +6,8 @@ sys.path.insert(0, str(HERE.parent)); sys.path.insert(0, str(HERE)); sys.path.in
 import test_v03 as T
 from test_v03 import IP, det
 from test_shield import CFG
-from shield import config, firewall, hooks
-from shield.firewall import Egress, Nft
+from charter_shield import config, firewall, hooks
+from charter_shield.firewall import Egress, Nft
 import shield_client
 
 

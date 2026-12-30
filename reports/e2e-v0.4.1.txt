@@ -1,0 +1,88 @@
+PASS install 
+MEASURE sources ["sshd:journald", "web:/run/ashield-lab/access.log", "syn-capture", "attrib:fanotify", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"]
+PASS fanotify active 
+== SSH ==
+PASS known login 
+MEASURE single-source spray {"reached_password_check": 2, "max_per_account": 1, "tried": 8, "answered": 7, "midstream_timeouts": 0}
+PASS single-source spray limited 2
+MEASURE single-source guessing {"reached_password_check": 2, "max_per_account": 2, "tried": 8, "answered": 7, "midstream_timeouts": 0}
+PASS single-source guessing limited 2
+MEASURE 12 IPs one account {"reached_password_check": 3, "max_per_account": 3, "tried": 12, "answered": 12}
+PASS 12 IPs one account limited 3
+MEASURE 60 tries 20 accounts 4 parallel {"reached_password_check": 7, "max_per_account": 1, "tried": 60, "answered": 60}
+PASS 60 tries 20 accounts 4 parallel limited 7
+PASS storm mode on 
+PASS known source passes during storm 
+PASS key auth from unknown IP passes during storm 
+MEASURE owner with password from new IP during storm {"result": "fail"}
+PASS storm survives restart 
+MEASURE 20 new SSH connections from one IP {"without_meter": 20, "with_meter": 6}
+PASS nft SSH meter limits 
+== stale ==
+PASS SSH stale client warned, not held {"proc": 178, "syn": 6, "auth": 6, "stale": 5}
+PASS no plaintext in state or journal 
+PASS fingerprint key 0600 root 
+== middleware ==
+PASS POST guessing stopped by middleware [401, 401, 401, 429, 429]
+PASS POST stale client not blocked [401, 401, 401, 401, 401, 401]
+== shared IP ==
+PASS login issues device cookie 
+MEASURE verified device behind a banned shared IP {"anonymous": 403, "verified": 200}
+PASS verified device unaffected 
+PASS session valid before revoke 
+PASS forged callback rejected 
+PASS revocation callback invalidates session 
+== attribution ==
+MEASURE file origin {"pid": 3857, "start": 40904, "uid": 1026, "comm": "python3", "auid": 1026, "lineage": ["python3[3857@40904]", "sshd-session[3856@40903]", "sshd-session[3837@40723]", "sshd[2116@15139]"], "ssh_peer": "198.51.100.60", "peers": [], "at": 1798590968.2892807}
+MEASURE purge evidence {"accounts": [], "files": ["/srv/ashield-lab/www/w/w1798590966.php"], "procs": ["3857@40904"], "basis": {"/srv/ashield-lab/www/w/w1798590966.php": "recorded:fanotify pid=3857 uid=1026 via ssh session", "3857@40904": "recorded:lineage uid=1026 via ssh session"}}
+PASS file and process attributed from recorded facts 
+PASS recorded items cleaned 
+== egress ==
+PASS learn mode records destination 
+PASS enable proposed automatically, not applied {"allow": ["203.0.113.201/32"]}
+PASS after approval: learned allowed, others blocked 
+PASS domain entry works 
+PASS domain refresh follows DNS change 
+PASS local proxy port blocked for www-data only 
+PASS D-Bus side door blocked 
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+WARN 分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台
+PASS HMAC 紀錄鏈完整（89 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+PASS www-data 連外管制生效中
+PASS 實測 www-data 連往未允許位址被擋下
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve.Monitor
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve
+PASS www-data 不能使用 /run/systemd/netif/io.systemd.Network
+PASS www-data 不能使用 /run/systemd/io.systemd.Hostname
+PASS www-data 不能使用 /run/cloud-init/share/final-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/config-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/network-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/local-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/final.sock
+PASS www-data 不能使用 /run/cloud-init/share/config.sock
+PASS www-data 不能使用 /run/cloud-init/share/network.sock
+PASS www-data 不能使用 /run/cloud-init/share/local.sock
+PASS www-data 不能使用 /run/ssh-unix-local/socket
+PASS 連外管制開機還原已啟用
+PASS auth_request 服務 127.0.0.1:8899
+DOCTOR SUMMARY pass=32 warn=2 fail=0
+
+PASS doctor 
+OK 89 筆紀錄驗證通過 head=89:a28f7e8f00ba388d1825c7b5c23cc507850755b8275f14346db5580cc01da4d0
+PASS verify-log 
+E2E4 SUMMARY pass=33 fail=0

@@ -1,6 +1,12 @@
 """登入前的額外把關：分散式攻擊模式、帳號失敗預算、SSH 陌生來源嚴格模式、舊密碼用戶端辨識。"""
-import re, time
+import ipaddress, re, time
 from collections import deque
+from .util import cap
+
+
+def _origin(ip):
+    """IPv6 一個用戶通常拿到整個 /64，算成同一個來源。"""
+    return str(ipaddress.ip_network(ip + "/64", strict=False)) if ":" in ip else ip
 
 FP = re.compile(r"[0-9a-f]{32,64}")
 
@@ -16,10 +22,8 @@ class Stale:
             return False
         now, k = self.clock(), (ip, user)
         old = self.m.get(k)
-        if len(self.m) > 20000:
-            self.gc()
-            if len(self.m) > 20000:
-                self.m.clear()
+        cap(self.m, 20000)
+        self.m.pop(k, None)
         self.m[k] = (fp, now)
         return bool(old and old[0] == fp and now - old[1] <= self.c["ttl_seconds"])
 
@@ -41,12 +45,21 @@ class Policy:
         self.fly = {}            # (svc, ip) -> [ts]
         self.stale = Stale(self.c["stale"], gate.clock)
         self.dirty = False
+        self.grace = {}          # svc -> 管理者手動解除後，這段時間不再進入 storm
 
     def dump(self):
-        return {"storm": self.storm, "budget": self.budget, "src": self.src}
+        return {"storm": self.storm, "budget": self.budget, "src": self.src, "grace": self.grace}
 
     def load(self, d):
-        self.storm, self.budget, self.src = d.get("storm", {}), d.get("budget", {}), d.get("src", {})
+        if not isinstance(d, dict):
+            return
+        num = lambda x: isinstance(x, (int, float))
+        now, span = self.g.clock(), self.c["storm"]["seconds"]
+        dd = lambda k: d.get(k) if isinstance(d.get(k), dict) else {}
+        self.storm = {k: min(v, now + span) for k, v in dd("storm").items() if num(v)}
+        self.grace = {k: min(v, now + span) for k, v in dd("grace").items() if num(v)}
+        clean = lambda m: {k: [t for t in v if num(t) and t <= now + 60] for k, v in m.items() if isinstance(v, list)}
+        self.budget, self.src = clean(dd("budget")), clean(dd("src"))
 
     def _storm_on(self, svc):
         s = self.c["storm"]
@@ -65,15 +78,16 @@ class Policy:
         if self._strict(svc):
             if sum(1 for t in self.src.get(ip, ()) if t > now - k["hold_seconds"]) >= k["max_failures"]:
                 return "ssh_strict"
-            if any(t > now - 10 for t in self.fly.get((svc, ip), ())):
+            if any(now - 10 < t <= now for t in self.fly.get((svc, ip), ())):
                 return "too_many_parallel"
         if self._storm_on(svc):
             if self.storm.get(svc, 0) > now:
                 return "storm"
-            live = sum(1 for (s, _), ts in self.fly.items() if s == svc for t in ts if t > now - 10)
+            live = sum(1 for (s, _), ts in self.fly.items() if s == svc for t in ts if now - 10 < t <= now)
             if live >= self.c["storm"]["max_inflight"]:
                 return "busy"
         self.fly.setdefault((svc, ip), []).append(now)
+        cap(self.fly, 50000)
         return ""
 
     def release(self, ip, svc):
@@ -87,35 +101,45 @@ class Policy:
         now = self.g.clock()
         self.dirty = True
         b, k, s = self.c["budget"], self.c["ssh_strict"], self.c["storm"]
+        cap(self.budget, 50000); cap(self.src, 50000)
         if b["enabled"]:
-            self.budget[user] = [t for t in self.budget.get(user, []) if t > now - b["window"]][-(int(b["max_failures"])):] + [now]
+            self.budget[user] = [t for t in self.budget.pop(user, []) if t > now - b["window"]][-(int(b["max_failures"])):] + [now]
         if self._strict(svc):
             h = [t for t in self.src.get(ip, []) if t > now - max(k["window"], k["hold_seconds"])] + [now]
-            self.src[ip] = h[-10:]
+            self.src.pop(ip, None)
+            self.src[ip] = h[-max(10, int(k["max_failures"]) + 1):]
             if sum(1 for t in h if t > now - k["window"]) == k["max_failures"]:
                 self.g._w("ssh_strict", target=ip, mode=self.g.mode, failures=len(h), until=now + k["hold_seconds"])
-        if self._storm_on(svc):
+        if self._storm_on(svc) and self.storm.get(svc, 0) <= now and self.grace.get(svc, 0) <= now:
+            cap(self.fails, 1000)
             q = self.fails.setdefault(svc, deque(maxlen=5000))
-            q.append((now, ip, user))
-            while q and q[0][0] < now - s["window"]:
+            q.append((now, _origin(ip), user))
+            while q and not now - s["window"] <= q[0][0] <= now:
                 q.popleft()
+            if len(q) < max(s["min_sources"], s["min_users"]):
+                return
             ns, nu = len({x[1] for x in q}), len({x[2] for x in q})
-            if ns >= s["min_sources"] and nu >= s["min_users"] and self.storm.get(svc, 0) <= now:
+            if ns >= s["min_sources"] and nu >= s["min_users"]:
                 self.storm[svc] = now + s["seconds"]
                 self.g._w("storm_on", service=svc, mode=self.g.mode, sources=ns, users=nu, until=self.storm[svc])
                 q.clear()
 
     def forget(self, x):
         self.dirty = True
+        if self.storm.get(x, 0) > self.g.clock():
+            self.grace[x] = self.g.clock() + self.c["storm"]["seconds"]
+            self.fails.pop(x, None)
         return [n for n, m in (("storm", self.storm), ("budget", self.budget), ("ssh_strict", self.src)) if m.pop(x, None) is not None]
 
     def gc(self):
         now = self.g.clock()
         self.stale.gc()
-        self.fly = {k: v for k, v in self.fly.items() if v[-1] > now - 10}
-        self.storm = {k: v for k, v in self.storm.items() if v > now}
+        self.fly = {k: v for k, v in self.fly.items() if v and v[-1] > now - 10}
+        span = self.c["storm"]["seconds"]
+        self.storm = {k: min(v, now + span) for k, v in self.storm.items() if v > now}
+        self.grace = {k: v for k, v in self.grace.items() if v > now}
+        self.fails = {k: q for k, q in self.fails.items() if q and q[-1][0] >= now - self.c["storm"]["window"]}
         for m, w in ((self.budget, self.c["budget"]["window"]), (self.src, max(self.c["ssh_strict"]["window"], self.c["ssh_strict"]["hold_seconds"]))):
             for k in [k for k, v in m.items() if not v or v[-1] < now - w]:
                 del m[k]
-            while len(m) > 50000:
-                del m[next(iter(m))]
+            cap(m, 50000)

@@ -1,10 +1,13 @@
 """偵測規則。每條規則只吃事件、吐出可解釋的 Detection，不直接動系統。
 外部來源的特徵集中在 signatures.py；各規則旁的「來源」註解標明出處。"""
-import ipaddress, os, re, statistics
+import functools, ipaddress, math, os, posixpath, re, statistics
 from collections import OrderedDict, defaultdict, deque
 from urllib.parse import unquote
 from . import signatures as sig
-from .util import in_nets, norm_ip
+from .util import cap, in_nets, norm_ip
+
+MAX_TRACKED = 20000      # 每張依來源或帳號分的表最多記幾筆
+MAX_ALL = 50000          # 全域失敗事件上限
 
 HEURISTIC = "啟發式判斷：只代表節奏像自動化程式，不是 AI 代理的證據；監控、API 用戶端、爬蟲也可能符合。"
 
@@ -24,6 +27,19 @@ def _gaps(ts):
     return [b - a for a, b in zip(ts, ts[1:])]
 
 
+def _cv(xs, mean):
+    return math.sqrt(sum((x - mean) ** 2 for x in xs) / len(xs)) / mean
+
+
+def _norm_path(p):
+    """//a/./b/../c 這類寫法先化簡，避免繞過前綴比對。"""
+    if "//" not in p and "/." not in p:
+        return p
+    n = posixpath.normpath("/" + p.lstrip("/"))
+    return n + "/" if p.endswith("/") and n != "/" else n
+
+
+@functools.lru_cache(maxsize=65536)
 def subnet_of(ip):
     a = ipaddress.ip_address(ip)
     return str(ipaddress.ip_network(f"{ip}/{24 if a.version == 4 else 64}", strict=False))
@@ -31,14 +47,14 @@ def subnet_of(ip):
 
 class Distinct:
     """滑動視窗內的相異項目數。"""
-    def __init__(self):
-        self.d = OrderedDict()
+    def __init__(self, limit=2000):
+        self.d, self.limit = OrderedDict(), limit
 
     def add(self, ts, item, window):
         self.d.pop(item, None); self.d[item] = ts
         while self.d:
             k, t = next(iter(self.d.items()))
-            if t >= ts - window:
+            if t >= ts - window and len(self.d) <= self.limit:
                 break
             del self.d[k]
         return len(self.d)
@@ -54,19 +70,21 @@ class Detector:
         self.allow = [ipaddress.ip_network(n, strict=False) for n in cfg["admin_allowlist"]]
         self.out_allow = [ipaddress.ip_network(n, strict=False) for n in self.r["web_outbound"]["allow"]]
         self.fired = {}
-        self.fail_src = defaultdict(deque)     # src -> (ts, user)
-        self.fail_user = defaultdict(deque)    # user -> (ts, src)
+        top = int(max(v for r in self.r.values() for k, v in r.items() if k.startswith(("min_", "ban_", "trigger_", "warn_")) and isinstance(v, (int, float))))
+        self.lim = max(2000, top * 2 + 10)
+        self.fail_src = defaultdict(lambda: deque(maxlen=self.lim))     # src -> (ts, user)
+        self.fail_user = defaultdict(lambda: deque(maxlen=self.lim))    # user -> (ts, src)
         self.fail_all = deque()                # (ts, src, user)
         self.all_users, self.all_src = defaultdict(int), defaultdict(int)
         self.cadence = deque(maxlen=2000)
         self.campaign = None
-        self.slow_fail = defaultdict(lambda: deque(maxlen=1000))
+        self.slow_fail = defaultdict(lambda: deque(maxlen=max(1000, top * 2)))
         self.bucket = {}
         self.suspect = {}                      # src -> ts of last auth detection
-        self.ports = defaultdict(Distinct)
-        self.nf = defaultdict(Distinct)
-        self.probe = defaultdict(Distinct)
-        self.reqs = defaultdict(deque)
+        self.ports = defaultdict(lambda: Distinct(self.lim))
+        self.nf = defaultdict(lambda: Distinct(self.lim))
+        self.probe = defaultdict(lambda: Distinct(self.lim))
+        self.reqs = defaultdict(lambda: deque(maxlen=self.lim))
         self.times = defaultdict(lambda: deque(maxlen=self.r["tempo_regular"]["min_intervals"] + 1))
         self.secs = defaultdict(OrderedDict)
         self.checked = {}
@@ -88,9 +106,19 @@ class Detector:
         self.ultra_dirty = False
         self.misc = defaultdict(deque)
         self.seen_paths = defaultdict(lambda: deque(maxlen=300))   # src -> (ts, basename)
+        self.static = tuple(self.r["tempo_fast"]["ignore_suffixes"])
+        self.robots = tuple(p.lower() for p in self.r["robots"]["disallow"])
+        self.evicted = 0
+
+    def bound(self):
+        """偽造來源洪水時限制記憶體：超過上限就淘汰最舊的。"""
+        for d in self._maps() + (self.fail_user, self.fired, self.suspect, self.misc, self.seen_paths):
+            if len(d) > MAX_TRACKED and cap(d, MAX_TRACKED):
+                self.evicted += 1
 
     def is_trap(self, path):
-        return any(unquote(path.split("?", 1)[0]).lower().startswith(t) for t in self.traps)
+        p = _norm_path(unquote(unquote(path[:2000])).lower().split("?", 1)[0])
+        return any(p.startswith(t) for t in self.traps)
 
     def trap(self, ts, src, path):
         out = []
@@ -129,8 +157,9 @@ class Detector:
 
     def _emit(self, out, rule, key, reason, ev, ts, src=None, action=None, targets=None, credit=None, cool=None, **extra):
         k = (rule, key)
-        if k in self.fired and ts - self.fired[k] < (self.cool if cool is None else cool):
+        if k in self.fired and abs(ts - self.fired[k]) < (self.cool if cool is None else cool):
             return
+        self.fired.pop(k, None)
         self.fired[k] = ts
         cfg = self.r[rule]
         props = []
@@ -184,6 +213,7 @@ class Detector:
         if in_nets(src, self.allow):
             return out
         user = user[:128]
+        self.bound()
         sa = self.r["success_after_attack"]
         if self.bait and user == self.bait.get("user"):
             return self.bait_used(ts, src, service)
@@ -235,7 +265,7 @@ class Detector:
         c = self.r["slow_bruteforce"]
         if c["enabled"]:
             lvl, t0 = self.bucket.get(src, (0.0, ts))
-            lvl = max(0.0, lvl - (ts - t0) / c["bucket_leak_seconds"]) + 1
+            lvl = max(0.0, lvl - max(0.0, ts - t0) / c["bucket_leak_seconds"]) + 1
             self.bucket[src] = (lvl, ts)
             q = self.slow_fail[src]; q.append((ts,)); _trim(q, ts, c["window"])
             if lvl > c["bucket_capacity"] or len(q) >= c["min_failures"]:
@@ -245,8 +275,7 @@ class Detector:
                            {"failures": len(q), "bucket": round(lvl, 1), "service": service}, ts, src, credit="cs_slow")
         c = self.r["ultra_slow"]
         if c["enabled"]:
-            if len(self.ultra) > 50000:
-                self.ultra.clear()
+            cap(self.ultra, 50000)
             u = [t for t in self.ultra[src] if t >= ts - c["window"]][-(int(c["min_failures"]) + 5):] + [ts]
             self.ultra[src] = u; self.ultra_dirty = True
             if len(u) >= c["min_failures"] and u[-1] - u[0] > self.r["slow_bruteforce"]["window"] / 2:
@@ -276,7 +305,7 @@ class Detector:
             self.fail_all.append((ts, src, user))
             users, per = self.all_users, self.all_src
             users[user] += 1; per[src] += 1
-            while self.fail_all[0][0] < ts - c["window"]:
+            while self.fail_all[0][0] < ts - c["window"] or len(self.fail_all) > MAX_ALL:
                 _, s0, u0 = self.fail_all.popleft()
                 for d, k in ((users, u0), (per, s0)):
                     d[k] -= 1
@@ -339,10 +368,11 @@ class Detector:
         if in_nets(src, self.allow):
             return []
         out = []
+        self.bound()
         c, s = self.r["portscan"], self.r["slow_portscan"]
         q = self.ports[src]
         n = q.add(ts, dport, max(c["window"], s["window"]))
-        if c["enabled"] and n >= c["min_ports"] and ts - self.fired.get(("portscan", src), -1e18) >= self.cool:
+        if c["enabled"] and n >= c["min_ports"] and abs(ts - self.fired.get(("portscan", src), -1e18)) >= self.cool:
             ps = []
             for p, t in reversed(q.d.items()):
                 if t < ts - c["window"]:
@@ -361,9 +391,10 @@ class Detector:
         if in_nets(src, self.allow):
             return []
         out = []
-        low = unquote(unquote(path[:2000])).lower()
-        bare = low.split("?", 1)[0]
-        static = bare.endswith(tuple(self.r["tempo_fast"]["ignore_suffixes"]))
+        self.bound()
+        low = unquote(unquote(path[:2000])).lower() if "%" in path else path[:2000].lower()
+        bare = _norm_path(low.split("?", 1)[0])
+        static = bare.endswith(self.static)
         if self.bait.get("token") and self.bait["token"] in path:
             return self.bait_used(ts, src, "web")
         if self.traps and any(bare.startswith(t) for t in self.traps):
@@ -371,11 +402,12 @@ class Detector:
         name = bare.rsplit("/", 1)[-1][:100]
         if "." in name and any(e in name for e in self.r["webshell_file"]["extensions"]):
             self.seen_paths[src].append((ts, name))
+        u = ua[:1000].lower() if ua else ""
         if ua:
             for claim, nets in self.claims:
-                if self._on("forged_ua") and claim in ua.lower() and not in_nets(src, nets):
+                if self._on("forged_ua") and claim in u and not in_nets(src, nets):
                     self._emit(out, "forged_ua", src, f"自稱 {claim}，但來源不在其公告網段內", {"user_agent": ua[:200]}, ts, src)
-        if any(bare.startswith(p.lower()) for p in self.r["robots"]["disallow"]):
+        if self.robots and bare.startswith(self.robots):
             self._count(out, "robots", ts, src, "無視 robots.txt：{w} 秒內存取禁止路徑 {n} 次", {"path": path[:200]})
         if status in (400, 414, 431) or not path.startswith(("/", "http")) and path != "*":
             self._count(out, "bad_protocol", ts, src, "違反協定：{w} 秒內 {n} 個格式錯誤的請求", {"status": status})
@@ -384,7 +416,6 @@ class Detector:
 
         # 來源：ThreatDefence web_artex_user_agent、web_artex_placeholder_probe_paths
         if self._on("agent_signature"):
-            u = ua[:500].lower()
             hit = next((x for x in self.uas if x in u), None) if u else None
             if hit:
                 self._emit(out, "agent_signature", src, f"User-Agent 符合 AI 攻擊框架特徵「{hit}」（特徵可偽造）",
@@ -400,7 +431,7 @@ class Detector:
         if status in (403, 404) and not static:
             q = self.nf[src]
             total = q.add(ts, bare[:200], max(c["window"], s["window"]))
-            if c["enabled"] and total >= c["warn_count"]:
+            if c["enabled"] and total >= c["warn_count"] and abs(ts - self.fired.get(("web_404", src), -1e18)) >= self.cool:
                 n = 0
                 for t in reversed(q.d.values()):
                     if t < ts - c["window"]:
@@ -439,12 +470,12 @@ class Detector:
         c = self.r["tempo_regular"]
         if c["enabled"]:
             q = self.times[src]; q.append(ts)
-            if len(q) > c["min_intervals"]:
+            if len(q) > c["min_intervals"] and abs(ts - self.fired.get(("tempo_regular", src), -1e18)) >= self.cool:
                 iv = _gaps(list(q))
-                mean = statistics.fmean(iv)
+                mean = sum(iv) / len(iv)
                 # 只有秒級時間戳時，間隔太短量不準，不判斷
                 if mean >= (0.05 if precise else 2.0) and mean <= c["max_mean_interval"]:
-                    cv = statistics.pstdev(iv) / mean
+                    cv = _cv(iv, mean)
                     if cv <= c["max_cv"]:
                         self._emit(out, "tempo_regular", src,
                                    f"機械節奏：連續 {len(iv)} 個間隔平均 {mean:.2f} 秒、變異係數 {cv:.3f}（門檻 {c['max_cv']}）。{HEURISTIC}",
@@ -455,17 +486,17 @@ class Detector:
         if c["enabled"]:
             sec, w, m = int(ts), int(c["window"]), self.secs[src]
             m[sec] = m.get(sec, 0) + 1
-            while m and next(iter(m)) <= sec - w - 1:
+            while m and (next(iter(m)) <= sec - w - 1 or len(m) > w + 10):
                 m.popitem(last=False)
-            if sec - self.checked.get(src, 0) >= 10 and next(iter(m)) <= sec - w:
+            if abs(sec - self.checked.get(src, 0)) >= 10 and next(iter(m)) <= sec - w:
                 self.checked[src] = sec
                 per = [m.get(i, 0) for i in range(sec - w, sec)]
                 slots = [sum(per[i:i + 5]) for i in range(0, w - 4, 5)]
                 active = sum(1 for x in slots if x) / len(slots)
                 if active >= c["min_active_ratio"]:
                     b = [sum(per[i:i + 10]) for i in range(0, w - 9, 10)]
-                    mean = statistics.fmean(b)
-                    cv = statistics.pstdev(b) / mean
+                    mean = sum(b) / len(b)
+                    cv = _cv(b, mean) if mean else 9e9
                     if cv <= c["max_bucket_cv"]:
                         self._emit(out, "tempo_sustained", src,
                                    f"持續穩定的請求量：{w} 秒內 {active:.0%} 的 5 秒區段都有請求，平均每秒 {mean / 10:.1f} 個。{HEURISTIC}",

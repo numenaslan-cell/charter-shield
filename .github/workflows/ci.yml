@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Syntax
+        run: |
+          python3 -B -c "import ast,glob,sys; [ast.parse(open(f,encoding='utf-8').read(),f) for f in glob.glob('**/*.py',recursive=True)+['deploy/charter-shield-pam']]"
+          bash -n install.sh
+          for f in sim/*.sh; do bash -n "$f"; done
+      - name: SHA-256 binding
+        run: python3 -B -c "import sys; from charter_shield import integrity; e=integrity.check(); print('\n'.join(e) or 'ok'); sys.exit(1 if e else 0)"
+      - name: Unit tests
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Gap scenarios
+        run: |
+          python3 -B tests/gaps.py
+          python3 -B tests/gaps_sync.py
+          python3 -B tests/gaps4.py
+
+  semgrep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: semgrep/semgrep:1.190.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Semgrep
+        run: semgrep scan --config p/python --config p/security-audit --config r/bash --severity ERROR --metrics=off

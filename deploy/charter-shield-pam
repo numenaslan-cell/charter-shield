@@ -1,0 +1,116 @@
+#!/usr/bin/python3 -IB
+"""pam_exec 輔助程式。用法：charter-shield-pam check|fail|ok
+check 在驗證密碼之前詢問憲盾；fail / ok 同步回報結果。
+fail 若搭配 expose_authtok，只在記憶體中把密碼轉成 HMAC 指紋送出，不保存也不記錄明文。"""
+import hashlib, hmac, ipaddress, json, os, signal, socket, stat, struct, sys
+
+KEY = "/var/lib/charter-shield/pwfp.key"
+SOCK = "/run/charter-shield/hook.sock"
+CONF = "/etc/charter-shield/config.json"
+OWNER = 0
+
+
+def _private(path, limit, mask=0o077):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != OWNER or st.st_mode & mask:
+            raise OSError("unsafe file")
+        return f.read(limit)
+
+
+def fingerprint(user):
+    try:
+        key = _private(KEY, 4096)
+        if len(key) < 32:
+            return None
+        tok = os.read(0, 1024).split(b"\0")[0]
+        if not tok:
+            return None
+        return hmac.new(key, user.encode("utf-8", "surrogateescape") + b"\0" + tok, hashlib.sha256).hexdigest()
+    except Exception:
+        return None
+
+
+def fallback(ip=""):
+    """憲盾沒有回應時的決定。白名單與本機永遠放行；設定檔壞掉時無從得知設定，採放行。"""
+    try:
+        cfg = json.loads(_private(CONF, 1 << 20, 0o022))
+        if cfg.get("mode", "enforce") != "enforce" or cfg.get("hooks", {}).get("fail_mode") != "closed":
+            return 0
+        a = ipaddress.ip_address(ip)
+        a = getattr(a, "ipv4_mapped", None) or a
+        if a.is_loopback:
+            return 0
+        for n in cfg.get("admin_allowlist", []):
+            net = ipaddress.ip_network(n, strict=False)
+            if net.version == a.version and a in net:
+                return 0
+        return 1
+    except Exception:
+        return 0
+
+
+def ask(msg):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(3)
+    try:
+        s.connect(SOCK)
+        _, uid, _ = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        if uid != OWNER:
+            raise OSError("impostor")
+        s.sendall((json.dumps(msg) + "\n").encode())
+        buf = b""
+        while not buf.endswith(b"\n"):
+            d = s.recv(4096)
+            if not d or len(buf) > 65536:
+                raise OSError("no reply")
+            buf += d
+        r = json.loads(buf)
+        if not isinstance(r, dict):
+            raise ValueError("bad reply")
+        return r
+    finally:
+        s.close()
+
+
+def _alarm(*_):
+    raise TimeoutError("deadline")
+
+
+def main():
+    what = sys.argv[1] if len(sys.argv) > 1 else ""
+    ip, user = os.environ.get("PAM_RHOST", ""), os.environ.get("PAM_USER", "")
+    if what not in ("check", "fail", "ok"):
+        return 1
+    if not ip:
+        return 0
+    ip = ip.split("%")[0]
+    try:
+        ipaddress.ip_address(ip)
+    except ValueError:
+        # sshd 開了 UseDNS 時會給主機名稱；無法判斷來源，只記錄到 syslog 後放行，避免全員被鎖
+        try:
+            import syslog
+            syslog.syslog(syslog.LOG_WARNING, "charter-shield-pam: PAM_RHOST is not an IP; set UseDNS no")
+        except Exception:
+            pass
+        return 0
+    signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(5)          # 整體期限，避免拖住登入
+    msg = {"ip": ip, "user": user[:128], "service": "ssh", "op": "check" if what == "check" else "report", "success": what == "ok"}
+    try:
+        if what == "fail" and "fp" in sys.argv[2:]:
+            msg["pwfp"] = fingerprint(user)
+        r = ask(msg)
+    except Exception:
+        signal.alarm(0)
+        return fallback(ip) if what == "check" else 0
+    signal.alarm(0)
+    if what == "check":
+        return 0 if r.get("allow") is True else 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

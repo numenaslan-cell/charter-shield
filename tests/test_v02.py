@@ -2,11 +2,11 @@ import json, os, random, shutil, sys, tempfile, unittest
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent)); sys.path.insert(0, str(HERE))
-from shield import config, signatures as sig
-from shield.auditlog import AuditLog
-from shield.detect import Detector
-from shield.firewall import NullFirewall
-from shield.gate import Gate
+from charter_shield import config, signatures as sig
+from charter_shield.auditlog import AuditLog
+from charter_shield.detect import Detector
+from charter_shield.firewall import NullFirewall
+from charter_shield.gate import Gate
 from test_shield import CFG, FakeHost, rules
 
 

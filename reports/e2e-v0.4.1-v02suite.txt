@@ -1,0 +1,121 @@
+
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+WARN 分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台
+PASS HMAC 紀錄鏈完整（1 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/var/log/nginx/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+WARN 網頁服務帳號的連外管制未啟用
+PASS auth_request 服務 127.0.0.1:8899
+DOCTOR SUMMARY pass=16 warn=3 fail=0
+ 
+PASS install 
+PASS simulator refuses outside namespace 
+== monitor mode ==
+PASS monitor: detected, not blocked {"sent": 8, "delivered": 8, "blocked": false, "seconds": 0.5}
+PASS monitor: recorded as monitor 
+== enforce mode ==
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+WARN 分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台
+PASS HMAC 紀錄鏈完整（8 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, hook:/run/ashield-lab/hook.jsonl, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+WARN 網頁服務帳號的連外管制未啟用
+PASS auth_request 服務 127.0.0.1:8899
+DOCTOR SUMMARY pass=16 warn=3 fail=0
+
+PASS doctor 
+MEASURE sources ["sshd:journald", "web:/run/ashield-lab/access.log", "hook:/run/ashield-lab/hook.jsonl", "syn-capture", "attrib:fanotify", "proc:netlink", "files", "outbound:nft", "hook:socket", "http:127.0.0.1:8899"]
+PASS ARTEX user agent blocked {"sent": 4, "delivered": 1, "blocked": true, "seconds": 5.4}
+PASS ARTEX placeholder path blocked {"sent": 4, "delivered": 1, "blocked": true, "seconds": 5.4}
+PASS sensitive files blocked {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
+PASS web spray blocked {"sent": 8, "delivered": 5, "blocked": true, "seconds": 6.0}
+PASS brute force blocked before lockout {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
+PASS account not locked (lockout=5) {"attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS three typos only get a short hold {"seconds_left": 110}
+PASS ssh spray blocked {"sent": 7, "delivered": 5, "blocked": true, "seconds": 22.9}
+PASS ssh brute force blocked {"sent": 5, "delivered": 3, "blocked": true, "seconds": 18.0}
+PASS port scan blocked {"sent": 18, "delivered": 15, "blocked": true, "seconds": 1.8}
+PASS 404 burst blocked {"sent": 29, "delivered": 26, "blocked": true, "seconds": 7.5}
+PASS probe paths blocked {"sent": 6, "delivered": 3, "blocked": true, "seconds": 6.1}
+PASS file-based login hook 
+PASS nft timeout present 
+PASS bystander unaffected 
+PASS allowlisted admin never banned {"sent": 30, "delivered": 30, "blocked": false, "seconds": 0.3}
+PASS manual ban of admin refused 
+PASS subnet covering admin refused 
+PASS locking root refused 
+PASS unban restores access 
+PASS tempo_fast detected (heuristic) 
+MEASURE parallel connections without limit {"sent": 40, "delivered": 40}
+PASS rate limit drops excess connections {"sent": 40, "delivered": 7}
+PASS tempo_regular detected, log only 
+PASS irregular human-like traffic not flagged 
+PASS sync: unpaced spray stopped at threshold {"sent": 8, "delivered": 5, "blocked": true, "seconds": 24.3}
+PASS sync: unpaced brute stopped, account safe, site still reachable {"sent": 6, "delivered": 3, "blocked": true, "seconds": 0.2, "attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS sync: botnet on one account limited by account guard {"attempts": 3, "users": 1, "max": 3, "locked": 0}
+PASS distributed spray detected and sources banned {"delivered": 15, "blocked_sources": 5, "sources": 5}
+PASS subnet block proposed, not executed 
+PASS wrong confirm string denied 
+PASS interactive approve blocks subnet "d1e2e 203.0.113.0/24」，其他都算拒絕：已執行 block_subnet 203.0.113.0/24"
+PASS approved block survives restart 
+PASS unban subnet 
+PASS deny leaves host reachable 
+PASS approved perm ban works 
+PASS success after attack proposes lock {"result": null}
+PASS approved lock applied 
+PASS unlock restores 
+PASS www-data shell detected, not killed 
+PASS approved kill works 
+PASS host-tunnel detected 
+PASS host-sshr detected 
+PASS child shell of web server under another account "Falco 'Web Server Spawned Shell' / 'Suspicious Child Process', The Falco Authors (Apache-2.0, modified)"
+PASS shell with stdio on TCP detected 
+PASS renamed frp client detected 
+PASS www-data outbound detected 
+PASS approved egress cut blocks outbound 
+PASS inbound web still served during cut 
+PASS egress restored 
+PASS new script in web root detected 
+PASS non-root cannot use control socket 
+== limits (measured, not pass/fail) ==
+MEASURE botnet: 200 sources x 1 attempt {"delivered": 200, "blocked_sources": 0, "sources": 200, "campaign_detected": true, "auto_bans": 0, "subnet_proposals": 2}
+MEASURE sync botnet: 100 sources, 50 accounts x 6 rounds {"delivered": 114, "blocked_sources": 100, "sources": 100, "attempts": 114, "users": 50, "max": 3, "locked": 0}
+MEASURE unthrottled spray overshoot {"sent": 14, "delivered": 11, "blocked": true, "seconds": 4.7}
+MEASURE unthrottled brute overshoot {"sent": 11, "delivered": 8, "blocked": true, "seconds": 4.6, "attempts": 8, "users": 1, "max": 8, "locked": 1}
+MEASURE short-lived 'sh -c true' as www-data detected {"ran": 20, "detected": 20}
+== integrity ==
+OK 472 筆紀錄驗證通過 head=472:4480a00faaa4d016d3bdd170ff8d17ea564ff1308e87c86bd53d09e9a978ff42
+
+PASS verify-log 
+PASS tampered log rejected 
+PASS tampered constitution -> monitor + doctor fail 
+PASS restored 
+PASS Messiahs aigate_egress untouched 
+OK 476 筆紀錄驗證通過 head=476:3563e53f061bfc76937d6b5edda9b6a1ffa259b50bbf358f9ba9ced70b74c5af
+E2E SUMMARY pass=61 fail=0

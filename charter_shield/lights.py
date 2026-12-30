@@ -54,8 +54,9 @@ class Lights:
         elif e == "forgotten":
             self.h.pop(d["subject"], None)
         elif e == "waive":
+            refs = set(d["refs"])
             for x in self.h.get(d["subject"], []):
-                if x["n"] in d["refs"]:
+                if x["n"] in refs:
                     x["waived"] = True; x["waive_reason"] = d["reason"]
 
     def active(self, s):

@@ -1,11 +1,14 @@
 """處置閘門：低風險自動、高風險人工批准。所有狀態都能從 HMAC 紀錄重建。"""
-import grp, hashlib, ipaddress, json, os, pwd, re, secrets, shutil, signal, stat, subprocess, time
+import functools, grp, hashlib, ipaddress, json, os, pwd, re, secrets, shutil, signal, stat, subprocess, time
 from collections import deque
 from . import lights as L6
-from .config import AUTO_ACTIONS, HIGH_RISK
+from .config import AUTO_ACTIONS, HIGH_RISK, MAX_TEMP_BAN
 from .firewall import NullFirewall
 from .policy import Policy
-from .util import confirm_matches, in_nets, norm_ip, safe_display
+from .util import cap, confirm_matches, confirm_text, in_nets, norm_ip, safe_display, write_all
+
+_net = functools.lru_cache(maxsize=4096)(ipaddress.ip_network)
+MAX_QUARANTINE = 64 << 20
 
 PROTECTED_PROCS = {"systemd", "init", "sshd", "sshd-session", "sshd-auth", "auditd", "dbus-daemon", "systemd-journal"}
 
@@ -20,7 +23,7 @@ class Refused(Exception):
 
 def proc_start(pid):
     try:
-        with open(f"/proc/{pid}/stat") as f:
+        with open(f"/proc/{pid}/stat", errors="replace") as f:
             return int(f.read().rsplit(")", 1)[1].split()[19])
     except (OSError, IndexError, ValueError):
         return None
@@ -28,7 +31,7 @@ def proc_start(pid):
 
 def proc_comm(pid):
     try:
-        with open(f"/proc/{pid}/comm") as f:
+        with open(f"/proc/{pid}/comm", errors="replace") as f:
             return f.read().strip()
     except OSError:
         return ""
@@ -80,52 +83,112 @@ class Host:
         subprocess.run(["usermod", "-e", "1", "--", user], check=True, capture_output=True, timeout=30)
 
     def unlock(self, user, prev):
+        if prev and not re.fullmatch(r"-?[0-9]{1,10}", prev):
+            raise Refused("到期日格式不合法")
         subprocess.run(["usermod", "-e", prev if prev else "-1", "--", user], check=True, capture_output=True, timeout=30)
 
     def kill_sessions(self, ip):
         """只結束來自該來源、已登入的 sshd 連線程序。"""
-        out = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True).stdout
+        out = subprocess.run(["ss", "-Htnp", "state", "established"], capture_output=True, text=True, errors="replace", timeout=15).stdout
         n = 0
         for line in out.splitlines():
-            p = line.split()
-            if len(p) < 5 or p[3].rsplit(":", 1)[0].strip("[]").replace("::ffff:", "") != ip:
+            p = line.split(None, 4)
+            if len(p) < 5:
                 continue
-            pids = [int(x) for x in re.findall(r'"sshd(?:-session)?",pid=(\d+)', line)]
-            if not pids:
+            try:
+                if norm_ip(p[3].rsplit(":", 1)[0].strip("[]").split("%")[0]) != ip:
+                    continue
+            except ValueError:
                 continue
-            tree, kids = [], {}
+            pids = [int(x) for x in re.findall(r'"sshd(?:-session)?",pid=(\d+)', p[4])]
+            starts = {x: proc_start(x) for x in pids}
+            kids, ppid = {}, {}
             for x in os.listdir("/proc"):
                 if x.isdigit():
                     try:
-                        with open(f"/proc/{x}/stat") as f:
-                            kids.setdefault(int(f.read().rsplit(")", 1)[1].split()[1]), []).append(int(x))
+                        with open(f"/proc/{x}/stat", errors="replace") as f:
+                            fl = f.read().rsplit(")", 1)[1].split()
+                        ppid[int(x)] = int(fl[1]); starts.setdefault(int(x), int(fl[19]))
+                        kids.setdefault(int(fl[1]), []).append(int(x))
                     except (OSError, IndexError, ValueError):
                         pass
-            todo = [min(pids)]
+            # 只認父程序也是 sshd 的連線程序，且排除監聽中的主程序
+            roots = [x for x in pids if ppid.get(x) not in pids and proc_comm(ppid.get(x, 0)).startswith("sshd")]
+            if not roots:
+                continue
+            tree, todo = [], roots[:1]
             while todo:                      # 連同該連線底下的子程序一起結束
-                x = todo.pop(); tree.append(x); todo += kids.get(x, [])
+                x = todo.pop()
+                if x not in tree:
+                    tree.append(x); todo += kids.get(x, [])
             for x in tree:
                 try:
-                    if x > 1 and x != os.getpid():
-                        os.kill(x, signal.SIGKILL)
-                except OSError:
+                    if x > 1 and x != os.getpid() and starts.get(x) is not None:
+                        self.kill(x, starts[x])
+                except (OSError, Refused):
                     pass
             n += 1
         return n
 
     def quarantine(self, path, roots, dest):
-        real = os.path.realpath(path)
-        if real != os.path.abspath(path) or not any(real.startswith(os.path.realpath(r) + "/") for r in roots):
+        """逐層以 O_NOFOLLOW 開啟目錄，全程用 fd 操作，避免檢查後被換成符號連結。"""
+        real = os.path.abspath(path)
+        if real != path or "\0" in path:
             raise Refused("檔案不在網站目錄內或經過符號連結")
-        if not stat.S_ISREG(os.lstat(real).st_mode):
-            raise Refused("不是一般檔案")
-        os.makedirs(dest, mode=0o700, exist_ok=True)
-        to = os.path.join(dest, hashlib.sha256(real.encode()).hexdigest()[:12] + "-" + os.path.basename(real))
-        shutil.move(real, to); os.chmod(to, 0o400)
-        return to
+        root = next((r for r in (os.path.abspath(r) for r in roots) if real.startswith(r.rstrip("/") + "/")), None)
+        if root is None or os.path.realpath(root) != root:
+            raise Refused("檔案不在網站目錄內或經過符號連結")
+        *dirs, name = real[len(root):].strip("/").split("/")
+        dflags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        dfd = fd = None
+        try:
+            try:
+                dfd = os.open(root, dflags)
+                for part in dirs:
+                    nxt = os.open(part, dflags, dir_fd=dfd)
+                    os.close(dfd); dfd = nxt
+                st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+                if stat.S_ISLNK(st.st_mode):
+                    raise Refused("檔案不在網站目錄內或經過符號連結")
+                if not stat.S_ISREG(st.st_mode):
+                    raise Refused("不是一般檔案")
+                fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+            except OSError as e:
+                if e.errno in (40, 20):
+                    raise Refused("檔案不在網站目錄內或經過符號連結")
+                raise
+            st2 = os.fstat(fd)
+            if (st2.st_dev, st2.st_ino) != (st.st_dev, st.st_ino) or not stat.S_ISREG(st2.st_mode):
+                raise Refused("檔案在檢查後被替換")
+            if st2.st_size > MAX_QUARANTINE:
+                raise Refused("檔案過大，請人工處理")
+            os.makedirs(dest, mode=0o700, exist_ok=True)
+            tag = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:12] + "-" + secrets.token_hex(2)
+            to = os.path.join(dest, tag + "-" + re.sub(r"[^\w.-]", "_", name)[-100:])
+            # 複製內容而非搬移：不會改到硬連結指向的其他檔案權限
+            out = os.open(to, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                left = MAX_QUARANTINE
+                while left > 0:
+                    b = os.read(fd, 1 << 20)
+                    if not b:
+                        break
+                    write_all(out, b); left -= len(b)
+                os.fchmod(out, 0o400); os.fsync(out)
+            finally:
+                os.close(out)
+            st3 = os.stat(name, dir_fd=dfd, follow_symlinks=False)
+            if (st3.st_dev, st3.st_ino) != (st.st_dev, st.st_ino):
+                raise Refused("檔案在檢查後被替換")
+            os.unlink(name, dir_fd=dfd)
+            return to
+        finally:
+            for x in (fd, dfd):
+                if x is not None:
+                    os.close(x)
 
     def local_ips(self):
-        out = subprocess.run(["ip", "-o", "addr"], capture_output=True, text=True).stdout
+        out = subprocess.run(["ip", "-o", "addr"], capture_output=True, text=True, timeout=15).stdout
         return [m.split("/")[0] for m in re.findall(r"inet6? (\S+)", out)]
 
 
@@ -161,6 +224,7 @@ class Gate:
         self.devices = {}        # dev hash -> user
         self.basis = {}          # (src,item) -> basis
         self.recent = deque()
+        self.open = {}           # 已批准但還沒有結果的請求
         self.on_forget = lambda ip: None
         self._replay()
 
@@ -168,6 +232,8 @@ class Gate:
     def _apply(self, row):
         e, d = row["event"], row["data"]
         self.lights.apply(row)
+        if e in ("executed", "failed", "interrupted") and d.get("id"):
+            self.open.pop(d["id"], None)
         if e == "linked":
             self.links.setdefault(d["src"], {"accounts": set(), "files": set(), "procs": set()})[d["kind"]].add(d["item"])
             self.basis[(d["src"], d["item"])] = d.get("basis", "inferred")
@@ -191,6 +257,8 @@ class Gate:
             self.pending[d["id"]] = dict(d)
         elif e in ("approved", "denied", "expired"):
             self.pending.pop(d["id"], None)
+            if e == "approved":
+                self.open[d["id"]] = d
         elif e == "executed" and d.get("mode") == self.mode:
             a, t = d["action"], d["target"]
             if a == "temp_ban":
@@ -225,18 +293,30 @@ class Gate:
                 self.egress.apply(self._polmap(), **({"fresh": False} if hasattr(self.egress, "expand") else {}))
             return
         now = self.clock()
+        for rid, d in list(self.open.items()):
+            self._w("interrupted", id=rid, action=d["action"], target=d["target"], reason="上次在執行途中中斷，結果不明，請人工確認")
         for m, fn in ((self.bans, self.fw.ban), (self.slows, self.fw.slow)):
             for ip, until in list(m.items()):
                 if until - now < 1 or self._shielded(ip):
                     del m[ip]
-                elif not (m is self.bans and self.cfg["shielding"]["shared"]["hook_only"]):
+                    continue
+                until = m[ip] = min(until, now + MAX_TEMP_BAN)   # 時鐘倒退也不超過上限
+                if not (m is self.bans and self.cfg["shielding"]["shared"]["hook_only"]):
                     fn(ip, until - now)
+        for m in (self.holds, self.guards):
+            for k in m:
+                m[k] = min(m[k], now + MAX_TEMP_BAN)
         for net in list(self.perms):
             if self._overlaps(ipaddress.ip_network(net)):
                 del self.perms[net]
                 self._w("released", target=net, mode=self.mode, by="system", reason="與目前的管理者白名單重疊")
             else:
-                self.fw.perm(net)
+                try:
+                    self.fw.perm(net)
+                except RuntimeError as e:     # 舊紀錄中重疊的網段不應讓常駐程式起不來
+                    if not any(o != net and ipaddress.ip_network(o).version == ipaddress.ip_network(net).version and ipaddress.ip_network(o).overlaps(ipaddress.ip_network(net)) for o in self.perms):
+                        raise
+                    self._w("failed", action=self.perms[net], target=net, error=str(e)[:300])
         for u, uid in self.cuts.items():
             self.fw.cut(uid)
         if self.mode == "enforce" and self.pol:
@@ -266,17 +346,26 @@ class Gate:
                 ip = norm_ip(target)
                 if self._shielded(ip):
                     raise Refused("目標在管理者白名單內，或是本機位址")
-                return str(ipaddress.ip_network(ip)) if action == "perm_ban" else ip
+                if action == "perm_ban":
+                    one = ipaddress.ip_network(ip)
+                    if any(_net(o) != one and _net(o).version == one.version and _net(o).overlaps(one) for o in self.perms):
+                        raise Refused("已被永久封鎖的網段涵蓋")
+                    return str(one)
+                return ip
             if action == "block_subnet":
                 net = ipaddress.ip_network(target, strict=False)
+                if "%" in str(target) or (net.version == 6 and net.network_address.ipv4_mapped):
+                    raise Refused("請改用 IPv4 網段或不帶介面範圍的位址")
                 lim = self.r["min_subnet_prefix_v4" if net.version == 4 else "min_subnet_prefix_v6"]
                 if net.prefixlen < lim:
                     raise Refused(f"網段太大（最大 /{lim}）")
                 if self._overlaps(net):
                     raise Refused("網段涵蓋管理者白名單或本機位址")
+                if any(_net(o) != net and _net(o).version == net.version and _net(o).overlaps(net) for o in self.perms):
+                    raise Refused("與既有的永久封鎖重疊，請先解除")
                 return str(net)
             if action == "kill_process":
-                m = re.fullmatch(r"(\d+)@(\d+)", str(target))
+                m = re.fullmatch(r"([0-9]{1,10})@([0-9]{1,20})", str(target))
                 if not m:
                     raise Refused("目標格式應為 PID@啟動時間")
                 pid, start = int(m[1]), int(m[2])
@@ -299,6 +388,8 @@ class Gate:
                     if (net in self.pol[u]["allow"]) == (action == "egress_allow"):
                         raise Refused("清單已是這個狀態")
                     return f"{u},{net}"
+                if "%" in net:
+                    raise Refused("不接受帶介面範圍的位址")
                 net = ipaddress.ip_network(net, strict=True)
                 if u not in self.pol:
                     raise Refused("該帳號尚未啟用連外管制")
@@ -323,12 +414,15 @@ class Gate:
                 if action == "cut_egress" and target not in self.cfg["host"]["web_accounts"]:
                     raise Refused("只能切斷設定中的網頁服務帳號")
                 return target
-        except ValueError:
+        except (ValueError, TypeError, OverflowError):
             raise Refused("目標格式不合法")
         raise Refused("未知的動作")
 
     # ---------- 偵測進來 ----------
     def handle_all(self, dets):
+        dets = [d for d in dets if not self.flooded(d)]
+        if not dets:
+            return
         best = L6.pick(dets) if self.lc["enabled"] else {}
         prior = {s: len(self.lights.active(s)) for s in best}
         refs = {}
@@ -394,7 +488,7 @@ class Gate:
             refs = [x["n"] for x in act]
         elif re.fullmatch(r"bit[1-6]", which):
             refs = [x["n"] for x in act if x["bit"] == int(which[3])]
-        elif which.isdigit():
+        elif re.fullmatch(r"[0-9]{1,15}", which):
             refs = [x["n"] for x in act if x["n"] == int(which)]
         else:
             return {"ok": False, "msg": "範圍須為 all、bit1–bit6 或紀錄編號"}
@@ -423,7 +517,7 @@ class Gate:
             ip = None        # 已驗證的裝置不承擔同一 IP 上其他人的紀錄
         if ip and self.bans.get(ip, 0) > self.clock():
             return False, "banned"
-        if ip and self.perms and any(ipaddress.ip_address(ip) in ipaddress.ip_network(n) for n in self.perms):
+        if ip and self.perms and any(ipaddress.ip_address(ip) in _net(n) for n in self.perms):
             return False, "banned"
         if ip and self.lc["enabled"] and self.lc["enforce_masks"]:
             why = self.lights.closed(ip, area)
@@ -435,6 +529,21 @@ class Gate:
             if self.cfg["hooks"]["require_mfa_for_admin"] and not mfa:
                 return False, "mfa_required"
         return True, ""
+
+    def flooded(self, det):
+        """偽造來源洪水：自動封鎖額度用完後，掃描類偵測不再逐筆寫入紀錄。"""
+        if det["rule"] not in ("portscan", "slow_portscan"):
+            return False
+        now = self.clock()
+        self.syn_seen = [t for t in getattr(self, "syn_seen", []) if abs(now - t) < 60]
+        if len(self.syn_seen) >= max(120, 2 * self.r["max_auto_bans_per_minute"]):
+            self.dropped = getattr(self, "dropped", 0) + 1
+            return True
+        if getattr(self, "dropped", 0):
+            self._w("flood_suppressed", count=self.dropped, reason="連接埠掃描偵測過多，已略過部分紀錄")
+            self.dropped = 0
+        self.syn_seen.append(now)
+        return False
 
     def handle(self, det, prior=0):
         row = self._w("detection", mode=self.mode, **{k: v for k, v in det.items() if k != "key"})
@@ -468,7 +577,7 @@ class Gate:
             return False, why
         if self.holds.get(ip, 0) > now:
             return False, "hold"
-        fl = [t for t in self.inflight.get(ip, []) if t > now - 10]
+        fl = [t for t in self.inflight.get(ip, []) if now - 10 < t <= now]
         if len(fl) >= self.r["max_inflight_per_source"]:
             return False, "too_many_parallel"
         if not self.is_known(ip, user, device):
@@ -483,11 +592,12 @@ class Gate:
             if guarded:
                 self.guard_last[user] = used + 1; self.known_dirty = True
         fl.append(now); self.inflight[ip] = fl
+        cap(self.inflight, 50000)
         return True, ""
 
     @staticmethod
     def _dev(device):
-        return "dev:" + hashlib.sha256(device.encode()).hexdigest()[:32]
+        return "dev:" + hashlib.sha256(device.encode("utf-8", "surrogatepass")).hexdigest()[:32]
 
     def is_known(self, ip, user, device=""):
         k = self.known.get(user[:128], ())
@@ -502,11 +612,9 @@ class Gate:
                 del self.inflight[ip]
         if ok and not flagged:
             if len(device) >= 16:
-                if len(self.devices) > 100000:
-                    self.devices.clear()
+                cap(self.devices, 100000)
                 self.devices[self._dev(device)] = user; self.known_dirty = True
-            if len(self.known) > 100000:
-                self.known.clear()
+            cap(self.known, 100000)
             s = self.known.setdefault(user, [])
             for key in [ip] + ([self._dev(device)] if len(device) >= 16 else []):
                 if key not in s:
@@ -530,6 +638,8 @@ class Gate:
             if self.holds.get(ip, 0) > now:
                 return False
             secs = self.r["hold_seconds"]
+            if not sync and self.cfg["shielding"]["shared"]["hook_only"]:
+                sync = True          # 只在掛勾層處置時不動防火牆
             if not sync:
                 try:
                     self.fw.ban(ip, secs)
@@ -539,7 +649,7 @@ class Gate:
             self._w("executed", action=action, target=ip, ref=ref, mode=self.mode, by="auto", at=now, until=now + secs, sync=sync)
             return True
         if action == "temp_ban":
-            while self.recent and self.recent[0] < now - 60:
+            while self.recent and not now - 60 <= self.recent[0] <= now:
                 self.recent.popleft()
             if len(self.recent) >= self.r["max_auto_bans_per_minute"]:
                 self._w("refused", action=action, target=ip, ref=ref, reason="超過每分鐘自動封鎖上限，只記錄")
@@ -549,6 +659,7 @@ class Gate:
         if action == "temp_ban" and self.lc["enabled"]:
             secs = L6.penalty(prior, secs, max(secs, self.lc["max_ban_seconds"]))
         self.blocked_at[ip] = now
+        cap(self.blocked_at, 50000)
         # 偵測紀錄已先寫入，這裡直接執行以縮短封鎖延遲
         hook_only = action == "temp_ban" and self.cfg["shielding"]["shared"]["hook_only"]
         try:
@@ -578,29 +689,36 @@ class Gate:
         for p in self.pending.values():
             if p["action"] == action and p["target"] == t:
                 return p["id"]
-        if len(self.pending) >= self.r["max_pending"]:
+        # 保留 2 個名額給管理者手動提出，避免攻擊者塞滿佇列
+        room = self.r["max_pending"] - (2 if by == "detector" and self.r["max_pending"] >= 10 else 0)
+        if len(self.pending) >= room:
             self._w("refused", action=action, target=t, ref=ref, reason="待審佇列已滿")
             return None
         rid = secrets.token_hex(3)
         shown = t.split("@")[0] if action == "kill_process" else t
         self._w("requested", id=rid, action=action, target=t, reason=safe_display(reason), ref=ref, by=by,
-                evidence=evidence or {}, phrase=f"批准 {rid} {shown}", expires=self.clock() + self.r["approval_timeout_seconds"])
+                evidence=evidence or {}, phrase=confirm_text(f"批准 {rid} {shown}"), expires=self.clock() + self.r["approval_timeout_seconds"])
         return rid
 
     def expire(self):
         now = self.clock()
         for rid, p in list(self.pending.items()):
-            if p["expires"] <= now:
+            if p["expires"] <= now or p["expires"] > now + self.r["approval_timeout_seconds"] + 60:
                 self._w("expired", id=rid, action=p["action"], target=p["target"])
         self.inflight = {k: v for k, v in self.inflight.items() if v and v[-1] > now - 10}
         self.policy.fly = {k: v for k, v in self.policy.fly.items() if v and v[-1] > now - 10}
         for m in (self.bans, self.slows, self.holds, self.guards):
             for ip in [i for i, u in m.items() if u <= now]:
                 del m[ip]
+        self.guard_last = {k: v for k, v in self.guard_last.items() if k in self.guards}
+        if len(self.history) > 20000:
+            w = self.r["repeat_window_seconds"]
+            self.history = {k: v for k, v in self.history.items() if v[-1] >= now - w}
+            cap(self.history, 50000)
 
     def decide(self, rid, approve, phrase="", by="root"):
         self.expire()
-        p = self.pending.get(rid)
+        p = self.pending.get(rid) if isinstance(rid, str) else None
         if not p:
             return {"ok": False, "msg": "沒有這筆待審請求（可能已處理或逾時）"}
         base = {"id": rid, "action": p["action"], "target": p["target"], "by": by}
@@ -649,8 +767,12 @@ class Gate:
 
     def _purge(self, ip, ev):
         """只清理審批畫面上列出的項目，全部在本機進行。"""
-        res = {"accounts": list(ev.get("accounts", [])), "sessions_killed": self.host.kill_sessions(ip),
+        res = {"accounts": list(ev.get("accounts", [])), "sessions_killed": 0,
                "quarantined": [], "killed": [], "skipped": []}
+        try:
+            res["sessions_killed"] = self.host.kill_sessions(ip)
+        except Exception as e:
+            res["skipped"].append(f"sessions: {e}")
         dest = os.path.join(str(self.log.dir), "quarantine")
         for f in ev.get("files", []):
             try:
@@ -673,7 +795,14 @@ class Gate:
     def release(self, target, by="root"):
         """解除處置。恢復原狀屬低風險，管理者可直接做，但仍記錄。"""
         done = []
+        try:
+            target = norm_ip(target)
+        except ValueError:
+            pass
         extra = self.policy.forget(target)
+        if "storm" in extra:
+            self._w("released", target=target, what=extra, mode=self.mode, by=by)
+            return {"ok": True, "msg": f"已解除 {target} 的分散式攻擊模式，{self.policy.c['storm']['seconds']} 秒內不再自動進入"}
         if extra and not any(target in m for m in (self.guards, self.holds, self.bans, self.slows, self.locks, self.cuts)):
             self._w("released", target=target, what=extra, mode=self.mode, by=by)
             return {"ok": True, "msg": f"已解除 {target}（{', '.join(extra)}）"}

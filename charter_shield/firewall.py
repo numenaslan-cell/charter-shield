@@ -1,7 +1,7 @@
-"""nftables 後端。只用自己的 table inet agent_shield，不碰其他規則表（例如 Messiahs 的 aigate_egress）。"""
+"""nftables 後端。只用自己的 table inet charter_shield，不碰其他規則表（例如 Messiahs 的 aigate_egress）。"""
 import ipaddress, json, subprocess
 
-TABLE = "agent_shield"
+TABLE = "charter_shield"
 
 
 def _v(x):
@@ -9,10 +9,14 @@ def _v(x):
 
 
 def _net(x):
+    if "%" in str(x):
+        raise ValueError("不接受帶介面範圍的位址")
     return str(ipaddress.ip_network(x, strict=False))
 
 
 def _ip(x):
+    if "%" in str(x):
+        raise ValueError("不接受帶介面範圍的位址")
     return str(ipaddress.ip_address(x))
 
 
@@ -26,7 +30,7 @@ class Nft:
             raise RuntimeError("nft 失敗：" + p.stderr.strip()[:400])
 
     def exists(self):
-        return subprocess.run(["nft", "list", "table", "inet", TABLE], capture_output=True).returncode == 0
+        return subprocess.run(["nft", "list", "table", "inet", TABLE], capture_output=True, timeout=20).returncode == 0
 
     def ruleset(self, observe_uids, enforce=True):
         r = self.cfg["response"]
@@ -93,6 +97,8 @@ class Nft:
         self._add("perm" + _v(net), _net(net))
 
     def remove(self, kind, x):
+        if kind not in ("ban", "slow", "perm"):
+            raise ValueError(kind)
         return self._del(kind + _v(x), _net(x) if kind == "perm" else _ip(x))
 
     def cut(self, uid):
@@ -119,7 +125,7 @@ class Nft:
         return out
 
 
-EGRESS = "agent_shield_egress"
+EGRESS = "charter_shield_egress"
 
 
 SIDE_DOORS = [   # 會代查名稱或代為連外的本機服務（清單取自 Messiahs gate/egress.sh）
@@ -148,9 +154,9 @@ def resolve(name):
 
 class Egress:
     """網頁服務帳號預設禁止連外（改寫自 Messiahs gate/egress.sh）。獨立規則表，daemon 停止後仍有效。"""
-    DROPIN = "/etc/systemd/system/systemd-resolved.service.d/agent-shield-egress.conf"
-    DBUS = "/etc/dbus-1/system.d/agent-shield-egress.conf"
-    CACHE = "/var/lib/agent-shield/egress-dns.json"
+    DROPIN = "/etc/systemd/system/systemd-resolved.service.d/charter-shield-egress.conf"
+    DBUS = "/etc/dbus-1/system.d/charter-shield-egress.conf"
+    CACHE = "/var/lib/charter-shield/egress-dns.json"
 
     def __init__(self, cfg):
         self.c = cfg["egress"]
@@ -162,7 +168,7 @@ class Egress:
         for _, pat in self.doors:
             for s in glob.glob(pat):
                 try:
-                    if stat.S_ISSOCK(os.stat(s).st_mode) and s not in out:
+                    if stat.S_ISSOCK(os.lstat(s).st_mode) and s not in out:
                         out.append(s)
                 except OSError:
                     pass
@@ -175,6 +181,8 @@ class Egress:
             with open(self.CACHE) as f:
                 cache = json.load(f)
         except (OSError, ValueError):
+            cache = {}
+        if not isinstance(cache, dict):
             cache = {}
         out, used = {}, {}
         for uid, allow in pol.items():
@@ -190,7 +198,8 @@ class Egress:
             out[uid] = nets
         if used != cache:
             try:
-                with open(self.CACHE + ".tmp", "w") as f:
+                fd = os.open(self.CACHE + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w") as f:
                     json.dump(used, f)
                 os.replace(self.CACHE + ".tmp", self.CACHE)
             except OSError:
@@ -201,7 +210,7 @@ class Egress:
         L = [f"table inet {EGRESS}", f"delete table inet {EGRESS}", f"table inet {EGRESS} {{"]
         for uid, allow in sorted(pol.items()):
             for v, t in (("4", "ipv4_addr"), ("6", "ipv6_addr")):
-                el = sorted(a for a in allow if _v(a) == v)
+                el = sorted(_net(a) for a in allow if _v(a) == v)
                 L.append(f" set ok{int(uid)}_{v} {{ type {t}; flags interval; auto-merge;" + (f" elements = {{ {', '.join(el)} }};" if el else "") + " }")
         L.append(" chain out { type filter hook output priority -4; policy accept;")
         local = ", ".join(str(int(p)) for p in self.c["local_block_ports"])
@@ -247,12 +256,12 @@ class Egress:
                 if unit:
                     units.setdefault(unit, []).append(pat)
             for unit, pats in units.items():
-                files[f"/etc/systemd/system/{unit}.service.d/agent-shield-egress.conf"] = (
+                files[f"/etc/systemd/system/{unit}.service.d/charter-shield-egress.conf"] = (
                     f"[Service]\n# {spec}\nExecStartPost=+/bin/sh -c 'for s in {' '.join(pats)}; do [ -S \"$s\" ] && setfacl -m {spec} \"$s\"; done; true'\n")
             files[self.DBUS] = ('<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN" "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">\n<busconfig>\n'
                                 + "".join(f'<policy user="{u}"><deny send_type="method_call"/><deny send_type="signal"/><deny own="*"/></policy>\n' for u in sorted(new)) + "</busconfig>\n")
         changed = False
-        for f in glob.glob("/etc/systemd/system/*.service.d/agent-shield-egress.conf") + [self.DBUS]:
+        for f in glob.glob("/etc/systemd/system/*.service.d/charter-shield-egress.conf") + [self.DBUS]:
             if f not in files and os.path.exists(f):
                 os.unlink(f); changed = True
         for f, t in files.items():
@@ -277,10 +286,10 @@ class Egress:
         Nft.run(self, self.ruleset(self.expand(pol, fresh)))
 
     def exists(self):
-        return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True).returncode == 0
+        return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True, timeout=20).returncode == 0
 
     def listing(self):
-        return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True, text=True).stdout
+        return subprocess.run(["nft", "list", "table", "inet", EGRESS], capture_output=True, text=True, timeout=20).stdout
 
 
 class NullFirewall:

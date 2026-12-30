@@ -1,10 +1,10 @@
 <?php
 // 憲盾 PHP 登入掛勾範例。$fpKey 與 $cbKey 由設定檔提供，不要寫進程式。
-function shield_ask(array $m, string $sock = '/run/agent-shield/hook.sock'): ?array {
+function shield_ask(array $m, string $sock = '/run/charter-shield/hook.sock'): ?array {
     $s = @stream_socket_client("unix://$sock", $no, $err, 3);
     if (!$s) return null;
     stream_set_timeout($s, 3);
-    fwrite($s, json_encode($m + ['service' => 'web']) . "\n");
+    fwrite($s, json_encode($m + ['service' => 'web'], JSON_INVALID_UTF8_SUBSTITUTE) . "\n");
     $r = json_decode((string)fgets($s), true);
     fclose($s);
     return is_array($r) ? $r : null;
@@ -13,8 +13,9 @@ function shield_ask(array $m, string $sock = '/run/agent-shield/hook.sock'): ?ar
 // 回傳 true 表示登入成功；$verify(string $user, string $pw): bool
 function shield_login(callable $verify, string $fpKey, bool $failClosed = false): bool {
     $ip = $_SERVER['REMOTE_ADDR'];
-    $user = (string)($_POST['user'] ?? ''); $pw = (string)($_POST['password'] ?? '');
-    $dev = (string)($_COOKIE['shield_dev'] ?? '');
+    $str = fn($v) => is_string($v) ? $v : '';
+    $user = substr($str($_POST['user'] ?? ''), 0, 128); $pw = $str($_POST['password'] ?? '');
+    $dev = substr($str($_COOKIE['shield_dev'] ?? ''), 0, 256);
     $r = shield_ask(['op' => 'check', 'ip' => $ip, 'user' => $user, 'device' => $dev]);
     if ($r === null ? $failClosed : empty($r['allow'])) { http_response_code(429); exit('try later'); }
     $ok = (bool)$verify($user, $pw);

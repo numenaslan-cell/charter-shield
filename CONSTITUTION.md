@@ -55,37 +55,38 @@ Charter Shield defends only the host it runs on and never strikes back. Detectio
 - 2026-12-30　產品定名憲盾 Charter Shield；第三條加入短暫暫停登入與暫時保護帳號，新增第九條。發起人指示：「很好 開始吧」（條文內容仍待審定）
 - 2026-12-30　新增第十、十一條並綁定六位元附則；第三、四條相應修訂。發起人指示：「很好。開始」（條文內容仍待審定）
 - 2026-12-30　新增第十二至十五條草案。發起人指示：「沒解決的解決 效果有限的也解決」（條文待審定）
+- 2026-12-30　公開發布；程式路徑改名為 charter-shield，並依程式審查強化實作。條文未修改，仍待審定。發起人指示：「開公開 repo numenaslan-cell/charter-shield，設好 CI、CodeQL 和分支保護，發 v0.4.0」；「憲盾確認 沒問題了？ 代碼流程跟該加強及優化的？」
 
 ## 附錄：執行代碼
 
 | 路徑 | SHA-256 |
 |---|---|
-| `shield/__init__.py` | `c3d314c44064c75d41b7f2c9f5b961e863bcf2c62b3f10d70a429bea62c75685` |
-| `shield/attrib.py` | `15ee117d2d99446c602d9632d8fe54834e5cb305c4e3a3a429815e46d6f44dc9` |
-| `shield/auditlog.py` | `6814cb0a3bb62aa0290c6ba0a98e08890d1778383c271ff9dc8a8f025205e07f` |
-| `shield/cli.py` | `3c4e2b038bfcc684a567a62f09103f91ca4e7610a3b8ad8db25cf38223fa133d` |
-| `shield/collect.py` | `73616defc0015c870f3fd425dc1a4c53cf69beb441531ee488204fd5617b5f12` |
-| `shield/config.py` | `80c8795d3a9af17c42edd9133837182cb78ca97c5a3aaf669e80baa673ca5cef` |
-| `shield/daemon.py` | `7fed9ec2660e831e4ab1d1eac0bf7354b1f753626292937b68fe3853362b9824` |
-| `shield/detect.py` | `599683ac4c1458d6c3a9fc6877fbc62d00f596b6d23ca02523210641ad610053` |
-| `shield/firewall.py` | `380036ad8d1fb25b3ce9bf23758359c9c0b84ea79d0d63cb0fb0399abe2e233b` |
-| `shield/gate.py` | `54ff002ee802eb2b222df813a9d9ea48a89cdbc54dbd95abc7218aad45df4c3b` |
-| `shield/hooks.py` | `c682e3b0fa4b1d75b19f41d87b74aece767e066d333660ce8dc483f97dbee6c3` |
-| `shield/integrity.py` | `bd5f1420066b924ae91b380bda1a8edb04bcf463ca0df157b6690e6f04787050` |
-| `shield/lights.py` | `cbf31ebcf5d1b526746cf07df969e4256838208ab730475054ae39bd0b5d5017` |
-| `shield/policy.py` | `da4e2da6985575968aab724a02cbfb93e6280ca697ef96e43042a248f9c3f170` |
-| `shield/signatures.py` | `402f3f4d3f1005f08c46bd8c38edad53450601aa60fc25df37684cfe4282c057` |
-| `shield/util.py` | `ce46863ebe15913b1f0b1dd70a6242a0595ff9747f252fd2e7f594ebadb2a909` |
-| `deploy/agent-shield-egress.service` | `f29eb68e44f6844b42e9ad278ecd82e9ac4eaf5411d833eae141857198d0af21` |
-| `deploy/agent-shield-pam` | `c1efb247ecfb494e06c28d881e733e2ed3a31889103916496cb6d9fa6be96ad4` |
-| `deploy/agent-shield.service` | `f7998426462ce11ec6db20c8da749f4337cf7304f857f298e3497ac791921976` |
+| `charter_shield/__init__.py` | `ad5aabb9ced704b379138ba14581a501a0b24e591e7012f28fefcbd7ca2938fe` |
+| `charter_shield/attrib.py` | `250047df51076ee5ec3b989dbf59ffc93a2d3269739748b66fa2357e350152b4` |
+| `charter_shield/auditlog.py` | `816721d69d7993c87d104d93e2904aa3cd01698cf152092f94eb14f2d40cbb51` |
+| `charter_shield/cli.py` | `b24df5a2548d9187694a962e27cb73a59ee032e36d53a8d9620a9f7b90279cb3` |
+| `charter_shield/collect.py` | `99f5922820132d7c41af2886d472498661a5573524118b010492b7fb31dbf920` |
+| `charter_shield/config.py` | `087d42c25ea8b12b7521bc64caa71425335ab1a92f77ad2a1d3cc718d36bb1a8` |
+| `charter_shield/daemon.py` | `ecbce4af5e0aeeb05f16f9230f145004783d29bcf21b6502c6b8337eb810d550` |
+| `charter_shield/detect.py` | `e0e9c5b0cdd087b48aa3fb48c7c086179e4f5c9bcd3b752be9b1c73aacec96b2` |
+| `charter_shield/firewall.py` | `39d7838def07b37551bf86b86c8290f2ee0c98ada7ab602b281e73d9c7da35e6` |
+| `charter_shield/gate.py` | `e3085c1774001c2da983d1c9a9f754bcf6de682374f98023ab207d32dd5e32ec` |
+| `charter_shield/hooks.py` | `641b258343fff1a2b36ba7a398337d74cc44807b2723f7ecbc139a2df19acdad` |
+| `charter_shield/integrity.py` | `fc652eb8c56599ed315aecfc86e4067375c0a0b56169a56d94d18a240f793803` |
+| `charter_shield/lights.py` | `8c70fe68f45c5a2172483ffbcce317fcd9b1e0727c79aa53c59fd264ca4666ce` |
+| `charter_shield/policy.py` | `ff298ed7d632b16f0632397888c8f6dca1f8e6ae85823e5d7fe1490079c6a0df` |
+| `charter_shield/signatures.py` | `402f3f4d3f1005f08c46bd8c38edad53450601aa60fc25df37684cfe4282c057` |
+| `charter_shield/util.py` | `cbe044b6cb165ecd7dcf131760611f9ea6c2f0b0caa43e9dd97c1ed244301892` |
+| `deploy/charter-shield-egress.service` | `d332feb0a0268543949435eb1b7d69a912f1c4e6754660233fa28ad4de76365e` |
+| `deploy/charter-shield-pam` | `77131636fd1add418f6114aa728aedb2d83483878819cadd7fc5d01a87625d49` |
+| `deploy/charter-shield.service` | `b2e83a6500a006cc0de30f2da33379bf53909d48817edb64c8cf2ab4f5f0a82f` |
 | `deploy/hidden-link.html` | `595927c1d72b381dd58944ffcadbd99f195c0a09c497232a8f0f5b8351bf6522` |
 | `deploy/nginx-shield-failclosed.conf` | `f4a127a021de754857353ce897457f3d7068d153237ed904e04ac0d05fe2cb15` |
 | `deploy/nginx-shield-failopen.conf` | `d2caf2336758632fa686f451dd7f5f030d7850b4f171e1a65085d2878e4fe02b` |
-| `deploy/pam-sshd.snippet` | `bebfb9422e3eb0473bf37bb2ca6e42fd11ae6123e62fa0eaba4e5604555cca16` |
+| `deploy/pam-sshd.snippet` | `eab57831654f59438ee4c23480b5f6da20462e3a221e57c34ddaffee95924d96` |
 | `deploy/shield-trap.conf` | `0d364a4649f8f100b13e16fb2da915948039f37ff6175eed0734ef2e608cdccd` |
 | `deploy/sshd-keys-only.conf` | `82701d01a80596ee61ca2e860521582cec6b518755e31dc44ef18c8685c2d0f9` |
 | `deploy/sshd-mfa.conf` | `063e289d44928bd523806e99ea496e302163c3661bc1ecd8aabb836f3753c994` |
 | `APPENDIX-6BIT.md` | `ea8f2e88cb7da7b5a77619048b3277696a738b2989a7848f4fd08c02907094e1` |
 | `config/default.json` | `c969f1b6faa8cbf62d9b6ab5c974a64e57429f93d8eede624a4b58f658c35e7e` |
-| `install.sh` | `260eac8d0b963f2f0f3409e37d750763a94c47c572deed5d1111ec02dae5dc84` |
+| `install.sh` | `8c1fcab00564a4b139bc0be8e0a508e363c893238e30b9b6b7603006a6bbe0d2` |

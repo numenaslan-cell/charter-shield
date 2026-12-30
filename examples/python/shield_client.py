@@ -3,7 +3,7 @@ import hashlib, hmac, json, os, secrets, socket, threading, time
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
 
-SOCK = "/run/agent-shield/hook.sock"
+SOCK = "/run/charter-shield/hook.sock"
 
 
 class Shield:
@@ -17,20 +17,22 @@ class Shield:
         try:
             s.connect(self.sock)
             s.sendall((json.dumps({"service": self.service, **m}) + "\n").encode())
-            return json.loads(s.makefile().readline())
+            with s.makefile("rb") as f:
+                r = json.loads(f.readline(1 << 20))
+            return r if isinstance(r, dict) else None
         except (OSError, ValueError):
             return None
         finally:
             s.close()
 
     def check(self, ip, user, device=""):
-        r = self._ask(op="check", ip=ip, user=user, device=device)
-        return (not self.closed) if r is None else bool(r.get("allow"))
+        r = self._ask(op="check", ip=ip, user=user[:128], device=device[:256])
+        return (not self.closed) if r is None else r.get("allow") is True
 
     def report(self, ip, user, ok, password="", device=""):
-        m = {"op": "report", "ip": ip, "user": user, "success": bool(ok), "device": device}
+        m = {"op": "report", "ip": ip, "user": user[:128], "success": bool(ok), "device": device[:256]}
         if not ok and password:      # 只送指紋，不送密碼
-            m["pwfp"] = hmac.new(self.fp_key, user.encode() + b"\0" + password.encode(), hashlib.sha256).hexdigest()
+            m["pwfp"] = hmac.new(self.fp_key, user.encode("utf-8", "replace") + b"\0" + password.encode("utf-8", "replace"), hashlib.sha256).hexdigest()
         return self._ask(**m)
 
     @staticmethod
@@ -40,7 +42,7 @@ class Shield:
     # ---- 撤銷 ----
     def on_callback(self, body, signature):
         """回呼端點呼叫。簽章不符回傳 False。"""
-        if not self.cbkey or not hmac.compare_digest(hmac.new(self.cbkey, body, hashlib.sha256).hexdigest(), signature or ""):
+        if not self.cbkey or not hmac.compare_digest(hmac.new(self.cbkey, body, hashlib.sha256).hexdigest().encode(), (signature or "").encode()):
             return False
         with self.lock:
             self.revoked.append(json.loads(body))
@@ -75,7 +77,8 @@ class WSGILogin:
         if env["PATH_INFO"] != self.path or env["REQUEST_METHOD"] != "POST":
             return self.app(env, start)
         ip = (env.get(self.hdr) if self.hdr else None) or env["REMOTE_ADDR"]
-        n = min(int(env.get("CONTENT_LENGTH") or 0), 8192)
+        cl = env.get("CONTENT_LENGTH") or "0"
+        n = min(int(cl), 8192) if cl.isascii() and cl.isdigit() else 0
         f = parse_qs(env["wsgi.input"].read(n).decode(errors="replace"))
         user, pw = f.get("user", [""])[0], f.get("password", [""])[0]
         dev = device_from(env.get("HTTP_COOKIE"))

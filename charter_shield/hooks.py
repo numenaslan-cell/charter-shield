@@ -34,6 +34,14 @@ def cookie(h):
     return ""
 
 
+import urllib.request
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
 def callback(url, key, payload):
     """把撤銷通知送到本機應用程式，附 HMAC-SHA256 簽章。失敗重試三次。"""
     import hashlib, hmac, json, time, urllib.request
@@ -44,7 +52,7 @@ def callback(url, key, payload):
         for i in range(3):
             try:
                 r = urllib.request.Request(url, body, {"Content-Type": "application/json", "X-Shield-Signature": sig})
-                urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=5).close()
+                urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect).open(r, timeout=5).close()
                 return
             except OSError:
                 time.sleep(1 + i)
@@ -75,7 +83,10 @@ def serve(listen, ask, max_slow):
                 self.wfile.write(b)
 
         def do_GET(self):
-            u = urlsplit(self.path)
+            try:
+                u = urlsplit(self.path)
+            except ValueError:
+                return self.send(400)
             try:
                 ip = norm_ip(self.headers.get("X-Real-IP", ""))
             except ValueError:
@@ -103,7 +114,26 @@ def serve(listen, ask, max_slow):
             return self.send(401 if r["reason"] in ("unauthenticated", "mfa_required") else 403, "", [("X-Shield-Reason", r["reason"])])
         do_HEAD = do_POST = do_GET
 
-    srv = ThreadingHTTPServer((host, int(port)), H)
-    srv.daemon_threads = True
+    slots = threading.BoundedSemaphore(256 + int(max_slow))
+
+    class S(ThreadingHTTPServer):
+        daemon_threads = True
+        request_queue_size = 128
+
+        def process_request(self, req, addr):
+            if not slots.acquire(blocking=False):
+                self.shutdown_request(req); return
+            try:
+                super().process_request(req, addr)
+            except Exception:
+                slots.release(); raise
+
+        def process_request_thread(self, req, addr):
+            try:
+                super().process_request_thread(req, addr)
+            finally:
+                slots.release()
+
+    srv = S((host, int(port)), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv

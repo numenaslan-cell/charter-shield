@@ -1,4 +1,4 @@
-"""設定檔：預設值在 config/default.json（受雜湊綁定），管理者在 /etc/agent-shield/config.json 覆寫。
+"""設定檔：預設值在 config/default.json（受雜湊綁定），管理者在 /etc/charter-shield/config.json 覆寫。
 分級界線寫死在程式裡，設定檔不能把高風險動作改成自動。"""
 import copy, ipaddress, json, os, re
 from pathlib import Path
@@ -47,7 +47,7 @@ def _merge(base, over, path=""):
         if isinstance(b, bool):
             ok = isinstance(v, bool)
         elif isinstance(b, (int, float)):
-            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
+            ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 1e9
         elif isinstance(b, list):
             ok = isinstance(v, list) and all(isinstance(x, str) for x in v)
         else:
@@ -63,9 +63,11 @@ def validate(cfg):
         raise ConfigError("mode 只能是 enforce 或 monitor")
     for n in cfg["admin_allowlist"] + cfg["rules"]["web_outbound"]["allow"]:
         try:
-            ipaddress.ip_network(n, strict=False)
+            net = ipaddress.ip_network(n, strict=False)
         except ValueError:
             raise ConfigError(f"不合法的位址：{n}")
+        if "%" in n or (net.version == 6 and net.network_address.ipv4_mapped):
+            raise ConfigError(f"{n}：請改寫成一般 IPv4 或不帶介面範圍的 IPv6，否則永遠比對不到")
     if cfg["mode"] == "enforce" and not cfg["admin_allowlist"]:
         raise ConfigError("enforce 模式必須先設定 admin_allowlist，避免把管理者鎖在外面")
     if cfg["sources"]["ssh"] not in ("journald", "file", "off"):
@@ -122,7 +124,7 @@ def validate(cfg):
     if s["storm"]["seconds"] > MAX_TEMP_BAN or s["ssh_strict"]["hold_seconds"] > MAX_TEMP_BAN:
         raise ConfigError(f"自動處置最長 {MAX_TEMP_BAN} 秒")
     for p in s["ssh_meter"]["ports"] + cfg["egress"]["local_block_ports"]:
-        if not p.isdigit() or not 0 < int(p) < 65536:
+        if not re.fullmatch(r"[0-9]{1,5}", p) or not 0 < int(p) < 65536:
             raise ConfigError(f"不合法的埠：{p}")
     for p in cfg["egress"]["extra_block_sockets"]:
         if not re.fullmatch(r"/[\w./*-]+", p) or ".." in p:
@@ -133,6 +135,11 @@ def validate(cfg):
     for a in cfg["protected_accounts"] + cfg["host"]["web_accounts"]:
         if not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", a):
             raise ConfigError(f"不合法的帳號：{a}")
+    for p in cfg["host"]["web_roots"]:
+        if not p.startswith("/") or os.path.normpath(p) == "/" or ".." in p.split("/"):
+            raise ConfigError(f"不合法的網站目錄：{p}")
+    if cfg["rules"]["tempo_sustained"]["window"] < 10:
+        raise ConfigError("tempo_sustained.window 至少 10 秒")
     return cfg
 
 

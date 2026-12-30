@@ -5,7 +5,7 @@ import urllib.request
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SIM = str(ROOT / "sim/simulate.py")
-CONF = "/etc/agent-shield/config.json"
+CONF = "/etc/charter-shield/config.json"
 res = {"pass": 0, "fail": 0}
 
 
@@ -16,12 +16,12 @@ def sh(*c, check=False, inp=None):
     return p
 
 
-def cli(*c): return sh("agent-shield", *c)
+def cli(*c): return sh("charter-shield", *c)
 def st(): return json.loads(cli("status", "--json").stdout)
 def sim(w, *a):
     pre = [] if w.startswith("host-") else ["ip", "netns", "exec", "ashield-sim"]
     return json.loads(sh(*pre, "python3", SIM, w, *map(str, a), check=True).stdout)
-def rows(): return [json.loads(l) for l in open("/var/lib/agent-shield/log.jsonl")]
+def rows(): return [json.loads(l) for l in open("/var/lib/charter-shield/log.jsonl")]
 def mark(): return len(rows())
 def since(m, ev=None): return [r for r in rows()[m:] if not ev or r["event"] == ev]
 def dets(m, rule, src=None): return [r for r in since(m, "detection") if r["data"]["rule"] == rule and (src is None or r["data"]["src"] == src)]
@@ -49,24 +49,24 @@ def alive(pid):
 
 
 def start(mode):
-    sh("systemctl", "stop", "agent-shield")
+    sh("systemctl", "stop", "charter-shield")
     cfg = {"mode": mode, "admin_allowlist": ["10.0.2.2", "192.0.2.50"], "protected_accounts": ["root"],
            "sources": {"web_logs": ["/run/ashield-lab/access.log"], "login_hook_files": ["/run/ashield-lab/hook.jsonl"],
                        "login_hook_group": "www-data", "capture_interfaces": ["ash0"]},
            "host": {"web_roots": ["/srv/ashield-lab/www"]}, "rules": {"webshell_file": {"rescan_seconds": 2}}}
     with open(CONF, "w") as f: json.dump(cfg, f)
     os.chmod(CONF, 0o600)
-    sh("systemctl", "start", "agent-shield", check=True)
+    sh("systemctl", "start", "charter-shield", check=True)
     if not wait(lambda: cli("status").returncode == 0, 30):
-        print(sh("journalctl", "-u", "agent-shield", "-n", "30", "--no-pager").stdout); raise SystemExit(1)
+        print(sh("journalctl", "-u", "charter-shield", "-n", "30", "--no-pager").stdout); raise SystemExit(1)
     time.sleep(2)
 
 
 def main():
     if os.path.exists("/run/ashield-lab/marker"):
         sh("bash", str(ROOT / "sim/lab.sh"), "down"); time.sleep(1)
-    sh("systemctl", "stop", "agent-shield")
-    for d in ("/etc/agent-shield", "/var/lib/agent-shield"):   # 舊的一輪移到旁邊保存，不刪除
+    sh("systemctl", "stop", "charter-shield")
+    for d in ("/etc/charter-shield", "/var/lib/charter-shield"):   # 舊的一輪移到旁邊保存，不刪除
         if os.path.exists(d):
             os.rename(d, f"{d}.old-{int(time.time())}")
     sh("bash", str(ROOT / "sim/lab.sh"), "up", check=True)
@@ -115,7 +115,7 @@ def main():
     with open("/run/ashield-lab/hook.jsonl", "a") as f:
         for i in range(5): f.write(json.dumps({"ip": "198.51.100.140", "user": f"f{i}", "success": False}) + "\n")
     ok("file-based login hook", wait(lambda: dets(m, "spray_single", "198.51.100.140")))
-    ok("nft timeout present", "198.51.100.101 timeout" in sh("nft", "list", "set", "inet", "agent_shield", "ban4").stdout)
+    ok("nft timeout present", "198.51.100.101 timeout" in sh("nft", "list", "set", "inet", "charter_shield", "ban4").stdout)
 
     # 不相關的正常來源與白名單
     ok("bystander unaffected", reach("198.51.100.150"))
@@ -167,7 +167,7 @@ def main():
         ok("wrong confirm string denied", cli("approve", p["id"], "--confirm", p["phrase"] + "x").returncode != 0 and reach("203.0.113.200"))
     rid = cli("request", "block_subnet", "203.0.113.0/24").stdout.strip()
     p = pend("block_subnet")
-    out = sh("agent-shield", "approve", rid, inp=p["phrase"] + "\n")
+    out = sh("charter-shield", "approve", rid, inp=p["phrase"] + "\n")
     ok("interactive approve blocks subnet", out.returncode == 0 and not reach("203.0.113.200"), out.stdout.strip()[-60:])
     start("enforce")
     ok("approved block survives restart", not reach("203.0.113.200"))
@@ -230,7 +230,7 @@ def main():
     m = mark(); sim("host-file")
     ok("new script in web root detected", wait(lambda: dets(m, "webshell_file")))
     clear()
-    ok("non-root cannot use control socket", sh("setpriv", "--reuid=www-data", "--regid=www-data", "--clear-groups", "agent-shield", "status").returncode != 0)
+    ok("non-root cannot use control socket", sh("setpriv", "--reuid=www-data", "--regid=www-data", "--clear-groups", "charter-shield", "status").returncode != 0)
 
     print("== limits (measured, not pass/fail) ==")
     start("enforce"); app("/reset")
@@ -255,11 +255,11 @@ def main():
     print("== integrity ==")
     v = cli("verify-log"); print(v.stdout); ok("verify-log", v.returncode == 0)
     tmp = tempfile.mkdtemp()
-    for f in ("key", "log.jsonl", "anchor"): shutil.copy(f"/var/lib/agent-shield/{f}", tmp)
+    for f in ("key", "log.jsonl", "anchor"): shutil.copy(f"/var/lib/charter-shield/{f}", tmp)
     t = Path(tmp, "log.jsonl").read_text(); Path(tmp, "log.jsonl").write_text(t.replace("spray_single", "spray_singlX", 1))
     ok("tampered log rejected", cli("verify-log", "--dir", tmp).returncode != 0)
-    doc = Path("/opt/agent-shield/CONSTITUTION.md"); orig = doc.read_bytes()
-    doc.write_bytes(orig + b"\n"); sh("systemctl", "restart", "agent-shield")
+    doc = Path("/opt/charter-shield/CONSTITUTION.md"); orig = doc.read_bytes()
+    doc.write_bytes(orig + b"\n"); sh("systemctl", "restart", "charter-shield")
     wait(lambda: cli("status").returncode == 0, 30)
     ok("tampered constitution -> monitor + doctor fail", st()["mode"] == "monitor" and cli("doctor").returncode != 0)
     doc.write_bytes(orig); start("enforce")

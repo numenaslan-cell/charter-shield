@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """測試用登入服務：同一帳號失敗 5 次就鎖住。
 /login  事後通知（非同步）
-/slogin 驗證前先問 agent-shield，驗證後同步回報"""
+/slogin 驗證前先問 charter-shield，驗證後同步回報"""
 import json, socket, threading
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,7 +12,7 @@ fails, lock = Counter(), threading.Lock()
 
 def hook(msg, wait=False):
     try:
-        s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect("/run/agent-shield/hook.sock")
+        s = socket.socket(socket.AF_UNIX); s.settimeout(5); s.connect("/run/charter-shield/hook.sock")
         s.sendall((json.dumps({**msg, "service": "labweb"}) + "\n").encode())
         r = json.loads(s.makefile().readline()) if wait else {}
         s.close()

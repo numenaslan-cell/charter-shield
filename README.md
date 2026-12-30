@@ -1,12 +1,18 @@
-# 憲盾 Charter Shield v0.4.0 原型
+# 憲盾 Charter Shield v0.4.1
 
-（程式與資料夾名稱暫用 Agent Shield）
+[English](README.en.md)
+
+在 Linux 伺服器上偵測並阻擋自動化、AI 代理驅動的攻擊：高速掃描、密碼噴灑、暴力破解、漏洞探測與入侵後的異常行為。沿用 [Messiahs](https://github.com/numenaslan-cell/Messiahs)（AI憲法）的三個骨架：規則文件與程式碼以 SHA-256 綁定、高風險動作經人工批准閘門、HMAC 串鏈紀錄。
 
 發起與構想：陳嗣傑 Messiah D（GitHub @numenaslan-cell）。AI 協助實作。
 
-在 Linux 伺服器上偵測並阻擋自動化、AI 代理驅動的攻擊，沿用 Messiahs（AI憲法）的三個骨架：規則文件與程式碼以 SHA-256 綁定、高風險動作經人工批准閘門、HMAC 串鏈紀錄。
+## 現況
 
-> 這是原型，只在一台 Debian 13 測試 VM 上由開發方自行測過，沒有獨立檢驗。
+> 這是原型。只在一台 Debian 13 測試 VM 上由開發方自行測試，沒有獨立檢驗，也沒有在真實流量上量過誤判率。請先用監看模式。
+
+- 規約條文是草案，尚待發起人審定。
+- 節奏類規則是啟發式判斷，不能證明對方是 AI 代理。
+- 測試結果見 [TEST_REPORT.md](TEST_REPORT.md)，程式審查與未修正項目見 [REVIEW.md](REVIEW.md)。
 
 ## 架構
 
@@ -23,52 +29,53 @@ TCP SYN 擷取 ────────────┤                       └
 |---|---|
 | CONSTITUTION.md | 守門規約與程式雜湊表 |
 | APPENDIX-6BIT.md | 六位元附則（改寫自 Messiahs 附則，© 2026 陳嗣傑） |
-| shield/policy.py | 分散式攻擊模式、失敗預算、舊密碼辨識 |
-| shield/attrib.py | fanotify 與程序譜系歸屬 |
+| charter_shield/policy.py | 分散式攻擊模式、失敗預算、舊密碼辨識 |
+| charter_shield/attrib.py | fanotify 與程序譜系歸屬 |
 | examples/ | Python、Node、PHP 登入中介層範例 |
-| shield/lights.py | 燈號、遮罩、累犯、加倍 |
-| shield/hooks.py | auth_request 服務與誘餌內容 |
+| charter_shield/lights.py | 燈號、遮罩、累犯、加倍 |
+| charter_shield/hooks.py | auth_request 服務與誘餌內容 |
 | deploy/ | PAM 輔助程式、nginx 片段、systemd 單元 |
 | config/default.json | 預設門檻與處置 |
-| shield/collect.py | 事件來源 |
-| shield/detect.py | 偵測規則 |
-| shield/signatures.py | 外部偵測特徵與出處 |
-| shield/gate.py | 分級處置與審批 |
-| shield/firewall.py | nftables（只用 `inet agent_shield` 與 `inet agent_shield_egress`） |
-| shield/auditlog.py | HMAC 紀錄 |
-| shield/daemon.py, cli.py | 常駐程式與指令 |
+| charter_shield/collect.py | 事件來源 |
+| charter_shield/detect.py | 偵測規則 |
+| charter_shield/signatures.py | 外部偵測特徵與出處 |
+| charter_shield/gate.py | 分級處置與審批 |
+| charter_shield/firewall.py | nftables（只用 `inet charter_shield` 與 `inet charter_shield_egress`） |
+| charter_shield/auditlog.py | HMAC 紀錄 |
+| charter_shield/daemon.py, cli.py | 常駐程式與指令 |
 | sim/ | 測試環境與無害模擬器 |
+| REVIEW.md | 程式審查紀錄 |
 
-## 安裝
+## 快速開始（先監看）
 
 需要 Debian 12 以上、systemd、Python 3.11+、nftables。
 
 ```
 sudo ./install.sh install --allow <你的管理 IP> --admin <你的帳號> --monitor
-sudo agent-shield events            # 觀察一段時間，確認沒有誤判
-sudoedit /etc/agent-shield/config.json   # 把 mode 改成 enforce
-sudo systemctl restart agent-shield
+sudo charter-shield events            # 觀察一段時間，確認沒有誤判
+sudoedit /etc/charter-shield/config.json   # 把 mode 改成 enforce
+sudo systemctl restart charter-shield
 ```
 
-`/etc/agent-shield/config.json` 只寫要覆寫的項目，可覆寫的鍵見 `config/default.json`。
+`/etc/charter-shield/config.json` 只寫要覆寫的項目，可覆寫的鍵見 `config/default.json`。
 
 ## 指令
 
 ```
-agent-shield status [--json]
-agent-shield doctor
-agent-shield verify-log [--anchor N:MAC]
-agent-shield events [-n 20] [--event detection]
-agent-shield approve <id> [--confirm "批准 <id> <目標>"]
-agent-shield deny <id>
-agent-shield unban <IP|網段|帳號>
-agent-shield lights <IP|acct:帳號> [--json]
-agent-shield waive <IP|acct:帳號> <all|bit1..bit6|紀錄編號> --reason "理由"
-agent-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egress|purge> <目標>
-agent-shield request <egress_on|egress_off> <帳號>
-agent-shield request <egress_allow|egress_deny> <帳號>,<IP、網段或網域>
-agent-shield egress-learn [帳號]      # 查看學到的目的地；指定帳號則提出啟用審批
-agent-shield report-login <ip> <user> <ok|fail> [--service web]
+charter-shield status [--json]
+charter-shield doctor
+charter-shield verify-log [--anchor N:MAC]
+charter-shield events [-n 20] [--event detection]
+charter-shield approve <id> [--confirm "批准 <id> <目標>"]
+charter-shield deny <id>
+charter-shield unban <IP|網段|帳號>
+charter-shield lights <IP|acct:帳號> [--json]
+charter-shield waive <IP|acct:帳號> <all|bit1..bit6|紀錄編號> --reason "理由"
+charter-shield request <perm_ban|block_subnet|kill_process|lock_account|cut_egress|purge> <目標>
+charter-shield request <egress_on|egress_off> <帳號>
+charter-shield request <egress_allow|egress_deny> <帳號>,<IP、網段或網域>
+charter-shield egress-learn [帳號]      # 查看學到的目的地；指定帳號則提出啟用審批
+charter-shield report-login <ip> <user> <ok|fail> [--service web]
 ```
 
 ## 預設偵測規則
@@ -109,9 +116,17 @@ agent-shield report-login <ip> <user> <ok|fail> [--service web]
 
 暫時封鎖 900 秒 × 2^(先前未豁免違規數)，上限 86400 秒；限速為每秒 5 條新連線（突發 10），持續 600 秒。同一 IP 24 小時內被封 3 次會提出永久封鎖。每分鐘最多自動封 60 個 IP。待審請求 1 小時後失效。
 
+## 審批模型
+
+- **自動**：記錄、限速、暫時封鎖、暫停登入、暫時保護帳號，最長 24 小時。
+- **人工批准**：永久封鎖、封鎖網段、終止程序、鎖定帳號、切斷或變更連外管制、就地清理。設定檔不能把這些改成自動。
+- 批准時要逐字輸入 `批准 <id> <目標>`。不符、拒絕或逾時都不執行。隱形字元與可能的同形字會顯示成跳脫碼。
+- 提出與執行前各檢查一次：不封鎖白名單與本機，不鎖管理帳號，不終止核心系統程序。
+- 解除處置（unban）可直接執行，但會記錄。
+
 ## 串接
 
-- 登入掛勾：設定 `sources.login_hook_group`，應用程式對 `/run/agent-shield/hook.sock` 寫一行 `{"ip":"198.51.100.7","user":"amy","success":false,"service":"web"}`。也可以寫進 `sources.login_hook_files` 指定的檔案。
+- 登入掛勾：設定 `sources.login_hook_group`，應用程式對 `/run/charter-shield/hook.sock` 寫一行 `{"ip":"198.51.100.7","user":"amy","success":false,"service":"web"}`。也可以寫進 `sources.login_hook_files` 指定的檔案。
 - 同步掛勾（建議）：驗證密碼前送 `{"op":"check","ip":"...","user":"..."}`，讀回 `{"allow":false,"reason":"..."}` 就拒絕；驗證後送 `{"op":"report","ip":"...","user":"...","success":false}` 並等回覆。範例見 sim/loginapp.py。
 - 毫秒精度：在 nginx 的 log_format 最後加上 ` msec=$msec`。沒有的話，平均間隔不到 2 秒的節奏不判斷。
 - 網站在 CDN 或反向代理後面時，本版不支援（會把代理的 IP 當成來源）。
@@ -144,12 +159,12 @@ agent-shield report-login <ip> <user> <ok|fail> [--service web]
 改寫自 Messiahs gate/egress.sh。預設關閉，每個變更都要審批：
 
 ```
-agent-shield request egress_on www-data
-agent-shield approve <id>
-agent-shield request egress_allow www-data,203.0.113.10
+charter-shield request egress_on www-data
+charter-shield approve <id>
+charter-shield request egress_allow www-data,203.0.113.10
 ```
 
-啟用後該帳號只能連往清單內的位址與本機回送位址，回應外部連入不受影響。DNS 一律擋下，有 systemd-resolved 時需要 `acl` 套件。政策存在 HMAC 紀錄裡，daemon 停止後仍有效，開機時由 agent-shield-egress.service 還原。允許清單接受 IP、網段或網域。
+啟用後該帳號只能連往清單內的位址與本機回送位址，回應外部連入不受影響。DNS 一律擋下，有 systemd-resolved 時需要 `acl` 套件。政策存在 HMAC 紀錄裡，daemon 停止後仍有效，開機時由 charter-shield-egress.service 還原。允許清單接受 IP、網段或網域。
 
 ## 誘餌
 
@@ -162,7 +177,7 @@ agent-shield request egress_allow www-data,203.0.113.10
 
 設定都在 `shielding`。
 
-- **分散式攻擊模式**（storm，預設只用於 SSH）：300 秒內 ≥5 個陌生來源對 ≥3 個帳號失敗，就暫停陌生來源的密碼登入 900 秒。已知來源、已驗證裝置與金鑰登入照常。陌生來源同時進行中的驗證最多 5 個。`unban ssh` 可提前解除。代價是攻擊者能讓從新地點用密碼登入的人暫時進不來。
+- **分散式攻擊模式**（storm，預設只用於 SSH）：300 秒內 ≥5 個陌生來源對 ≥3 個帳號失敗，就暫停陌生來源的密碼登入 900 秒。已知來源、已驗證裝置與金鑰登入照常。陌生來源同時進行中的驗證最多 5 個。`unban ssh` 可提前解除，之後 900 秒內不會再自動進入。代價是攻擊者能讓從新地點用密碼登入的人暫時進不來。
 - **帳號預算**（budget）：同一帳號 24 小時內來自陌生來源的失敗累計 8 次後，拒絕陌生來源。
 - **SSH 嚴格模式**（ssh_strict）：陌生來源 900 秒內只能失敗 2 次，且一次只處理一個驗證。
 - **SSH 連線限速**（ssh_meter）：nft 對每個來源的新 SSH 連線限每分鐘 6 條（突發 6）。金鑰連線也受限，自動化部署請調高或加入白名單。埠不是 22 時要改 `ports`。
@@ -170,7 +185,7 @@ agent-shield request egress_allow www-data,203.0.113.10
 
 ### 舊密碼用戶端與密碼指紋
 PAM 的失敗分支以 `expose_authtok` 取得密碼，在輔助程式內立刻算 HMAC-SHA256，只把指紋交給 daemon。同一來源對同一帳號連續送出相同的錯誤密碼，第二次起視為舊密碼用戶端：每小時最多警示一次，不計次、不熄燈、不封鎖。
-- 金鑰 `/var/lib/agent-shield/pwfp.key` 為 root 0600，權限不對就不計算。
+- 金鑰 `/var/lib/charter-shield/pwfp.key` 為 root 0600，權限不對就不計算。
 - 指紋只在 daemon 記憶體，TTL 24 小時，重啟即消失，不寫入紀錄或磁碟。應用程式用自己的金鑰算指紋，只傳 `pwfp`。
 - 風險：能同時取得金鑰與 daemon 記憶體的人（root）可離線比對弱密碼。不想讓輔助程式接觸密碼，就把片段中的 `expose_authtok` 與 `fp` 拿掉。
 - 在嚴格模式下，SSH 陌生來源若在兩次失敗內用了不同密碼仍會被暫停。
@@ -188,7 +203,17 @@ PAM 的失敗分支以 `expose_authtok` 取得密碼，在輔助程式內立刻�
 fanotify 記錄寫入網站檔案的 pid、uid 與譜系。譜系能追到某條 SSH 連線時標為 `recorded`；經反向代理的網頁請求無法直接對應，仍標為 `inferred` 並附上記錄到的寫入者。寫入後立刻結束的短命程序可能來不及記錄。
 
 ### 應用程式整合
-範例在 `examples/`。`hooks.callbacks` 填本機網址，清理獲准時會 POST 撤銷事件，標頭 `X-Shield-Signature` 是以 `/var/lib/agent-shield/callback.key` 計算的 HMAC-SHA256。請把該金鑰安全地交給應用程式。
+範例在 `examples/`。`hooks.callbacks` 填本機網址，清理獲准時會 POST 撤銷事件，標頭 `X-Shield-Signature` 是以 `/var/lib/charter-shield/callback.key` 計算的 HMAC-SHA256。請把該金鑰安全地交給應用程式。
+
+## 限制
+
+- 不支援位於 CDN 或反向代理後方的網站。
+- 燈號預設不過期，誤判需人工 waive。
+- 攻擊者可持續觸發分散式攻擊模式，擋住從新地點用密碼登入的人。管理者請備妥金鑰登入或主控台。
+- IPv6 的偵測與封鎖以單一位址計。偽造來源的 SYN 可讓別人被暫時封鎖。
+- 特徵與 User-Agent 可被改掉；慢於門檻的攻擊偵測不到。
+- 拿到 root 的人可以停用憲盾或重寫紀錄。
+- 只測過 Debian 13。
 
 ## 測試
 

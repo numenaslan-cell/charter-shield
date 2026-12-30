@@ -13,7 +13,7 @@ OFF = {"storm": {"enabled": False}, "ssh_strict": {"enabled": False}, "budget": 
 
 
 def start(mode="enforce", **over):
-    sh("systemctl", "stop", "agent-shield")
+    sh("systemctl", "stop", "charter-shield")
     shd = {"ssh_meter": {"ports": ["2224"]}}; shd.update(over.pop("shielding", {}))
     cfg = {"mode": mode, "admin_allowlist": ["10.0.2.2", "192.0.2.50"],
            "sources": {"web_logs": [L + "/access.log"], "login_hook_group": "www-data", "capture_interfaces": ["ash0"]},
@@ -22,9 +22,9 @@ def start(mode="enforce", **over):
            "hooks": {"callbacks": ["http://127.0.0.1:8083/revoke"]}, "egress": {"refresh_seconds": 5}, "shielding": shd, **over}
     with open(CONF, "w") as f: json.dump(cfg, f)
     os.chmod(CONF, 0o600)
-    sh("systemctl", "start", "agent-shield", check=True)
+    sh("systemctl", "start", "charter-shield", check=True)
     if not wait(lambda: cli("status").returncode == 0, 30):
-        print(sh("journalctl", "-u", "agent-shield", "-n", "30", "--no-pager").stdout); raise SystemExit(1)
+        print(sh("journalctl", "-u", "charter-shield", "-n", "30", "--no-pager").stdout); raise SystemExit(1)
     time.sleep(2)
 
 
@@ -62,7 +62,7 @@ def main():
     fresh(); lab()
     ok("install", sh("bash", str(ROOT / "install.sh"), "install", "--allow", "10.0.2.2").returncode == 0)
     start()
-    sh("cp", "/var/lib/agent-shield/callback.key", L + "/cb.key")
+    sh("cp", "/var/lib/charter-shield/callback.key", L + "/cb.key")
     app = subprocess.Popen(["python3", str(ROOT / "sim/app4.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     note("sources", st()["sources"])
     ok("fanotify active", "attrib:fanotify" in st()["sources"])
@@ -97,9 +97,9 @@ def main():
     start(shielding={"ssh_strict": {"enabled": False}}); clean(); m = mark()
     r = s3("brute", src="198.51.100.30", user="lab15", n=6, pw="Stale-Secret-77")
     ok("SSH stale client warned, not held", since(m, "stale_client") and "198.51.100.30" not in st()["login_holds"] and V("198.51.100.30") == 63, st()["events"])
-    leak = [p for p in ("/var/lib/agent-shield/log.jsonl", "/var/lib/agent-shield/memory.json") if os.path.exists(p) and "Stale-Secret-77" in open(p).read()]
+    leak = [p for p in ("/var/lib/charter-shield/log.jsonl", "/var/lib/charter-shield/memory.json") if os.path.exists(p) and "Stale-Secret-77" in open(p).read()]
     ok("no plaintext in state or journal", not leak and "Stale-Secret-77" not in sh("journalctl", "--since", "-5min", "--no-pager").stdout)
-    ok("fingerprint key 0600 root", sh("stat", "-c", "%a %U", "/var/lib/agent-shield/pwfp.key").stdout.strip() == "600 root")
+    ok("fingerprint key 0600 root", sh("stat", "-c", "%a %U", "/var/lib/charter-shield/pwfp.key").stdout.strip() == "600 root")
 
     print("== middleware ==")
     start()
@@ -171,10 +171,10 @@ def main():
 
 def after():
     ok("really rebooted", open("/root/boot4").read() != open("/proc/sys/kernel/random/boot_id").read())
-    ok("egress table present after boot", sh("nft", "list", "table", "inet", "agent_shield_egress").returncode == 0)
-    print(sh("systemctl", "show", "agent-shield-egress", "-p", "ActiveEnterTimestampMonotonic", "-p", "Result").stdout,
+    ok("egress table present after boot", sh("nft", "list", "table", "inet", "charter_shield_egress").returncode == 0)
+    print(sh("systemctl", "show", "charter-shield-egress", "-p", "ActiveEnterTimestampMonotonic", "-p", "Result").stdout,
           sh("systemctl", "show", "network-pre.target", "-p", "ActiveEnterTimestampMonotonic").stdout)
-    ok("boot unit succeeded", sh("systemctl", "is-active", "agent-shield-egress").stdout.strip() == "active")
+    ok("boot unit succeeded", sh("systemctl", "is-active", "charter-shield-egress").stdout.strip() == "active")
     sh("bash", str(ROOT / "sim/lab.sh"), "up", check=True); sh("bash", str(ROOT / "sim/lab3.sh"), "up", check=True)
     wait(lambda: cli("status").returncode == 0, 60); time.sleep(2)
     ok("after reboot: learned allowed, others blocked", tls(B) and not tls(A))

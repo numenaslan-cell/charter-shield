@@ -4,8 +4,8 @@ import random, sys
 from pathlib import Path
 # 可傳入另一版的目錄，用同一組情境比較新舊版
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parent.parent))
-from shield import config
-from shield.detect import Detector
+from charter_shield import config
+from charter_shield.detect import Detector
 
 cfg = config.build({"admin_allowlist": ["192.0.2.250"]})
 

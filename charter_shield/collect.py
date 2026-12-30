@@ -1,38 +1,51 @@
 """事件來源：sshd、網頁存取紀錄、登入掛勾、TCP SYN、程序啟動、網站目錄新檔。"""
-import ctypes, json, os, pwd, re, socket, struct, subprocess, threading, time
+import ctypes, functools, json, os, pwd, queue, re, socket, stat, struct, subprocess, threading, time
 from datetime import datetime
 from .gate import proc_comm, proc_start
 from .signatures import SHELLS
-from .util import norm_ip
+from .util import clean_str, norm_ip
 
 # 使用者名稱由攻擊者控制，所以一律從行尾比對，避免名稱裡夾帶假 IP 嫁禍別人
-_FAIL = re.compile(r"^Failed (?:password|publickey|keyboard-interactive/pam) for (?P<inv>invalid user )?(?P<u>.*) from (?P<ip>[0-9a-fA-F:.]+) port \d+(?: ssh2)?(?:: .*)?$")
+_FAIL = re.compile(r"^Failed (?:password|publickey|keyboard-interactive/pam) for (?P<inv>invalid user )?(?P<u>.*) from (?P<ip>[0-9a-fA-F:.]+) port \d+(?: ssh2)?(?:: (?:\S+ (?:SHA256|MD5):\S+(?: ID .*)?|[^:]*))?$")
+_FAIL_CERT = re.compile(r"^Failed publickey for (?P<inv>invalid user )?(?P<u>.*?) from (?P<ip>[0-9a-fA-F:.]+) port \d+ ssh2: \S+-CERT\S* (?:SHA256|MD5):\S+ ID ")
 _INV = re.compile(r"^Invalid user (?P<u>.*) from (?P<ip>[0-9a-fA-F:.]+) port \d+(?: \[preauth\])?$")
 _OK = re.compile(r"^Accepted \S+ for (?P<u>\S+) from (?P<ip>[0-9a-fA-F:.]+) port \d+")
 
 
 def parse_ssh(msg):
+    if len(msg) > 4096:
+        msg = msg[:1024] + msg[-3072:]
     m = _OK.match(msg)
     ok = bool(m)
     if not m:
         m = _INV.match(msg) or _FAIL.match(msg)
+        if m and " ID " in msg and m.re is _FAIL:   # 憑證 ID 可能夾帶假位址，改取第一個金鑰指紋前的位址
+            m = _FAIL_CERT.match(msg) or m
         if not m or m.groupdict().get("inv"):   # 不存在的帳號已由 Invalid user 那行算過
             return None
     try:
-        return norm_ip(m["ip"]), m["u"], ok
+        return norm_ip(m["ip"]), m["u"][:128], ok
     except ValueError:
         return None
 
 
+_SYSLOG = re.compile(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d\d:\d\d:\d\d|\d{4}-\S+)\s+\S+\s+sshd(?:-session|-auth)?\[\d+\]: (?P<m>.*)$")
+
+
 def parse_syslog(line):
     # 只認第一個出現的 tag，避免別的程式在訊息裡偽造 sshd
-    m = re.match(r"^(?:\S+\s+\d+\s+\S+|\S+)\s+\S+\s+sshd(?:-session|-auth)?\[\d+\]: (?P<m>.*)$", line)
+    m = _SYSLOG.match(line)
     return parse_ssh(m["m"]) if m else None
 
 
 _WEB = re.compile(r'^(?P<ip>\S+) \S+ \S+ \[(?P<t>[^\]]+)\] "(?P<req>[^"]*)" (?P<s>\d{3}) ')
 _UA = re.compile(r'^\S+ \S+ \S+ \[[^\]]+\] "[^"]*" \d{3} \S+ "[^"]*" "([^"]*)"')
-_MSEC = re.compile(r" msec=(\d+\.\d+)\s*$")
+_MSEC = re.compile(r" msec=(\d{1,11}\.\d{1,9})\s*$")
+
+
+@functools.lru_cache(maxsize=4096)
+def _web_ts(t):
+    return datetime.strptime(t, "%d/%b/%Y:%H:%M:%S %z").timestamp()
 
 
 def parse_web(line):
@@ -43,8 +56,10 @@ def parse_web(line):
     try:
         ip = norm_ip(m["ip"])
         ms = _MSEC.search(line)
-        ts = float(ms[1]) if ms else datetime.strptime(m["t"], "%d/%b/%Y:%H:%M:%S %z").timestamp()
-    except ValueError:
+        if ms and line.count('"', m.end(), ms.start()) % 2:   # 落在引號欄位裡的不算
+            ms = None
+        ts = float(ms[1]) if ms else _web_ts(m["t"])
+    except (ValueError, OverflowError):
         return None
     parts = m["req"].split(" ")
     ua = _UA.match(line)
@@ -58,8 +73,8 @@ def parse_hook(line):
         svc = re.sub(r"[^a-z0-9_-]", "", str(d.get("service", "web")).lower())[:20] or "web"
         if not isinstance(d.get("success", False), bool) or not isinstance(d["user"], str):
             return None
-        return norm_ip(d["ip"]), d["user"], d.get("success", False), ("hook-ssh" if svc == "ssh" else svc)
-    except (ValueError, KeyError, TypeError, AttributeError):
+        return norm_ip(d["ip"]), clean_str(d["user"][:128]), d.get("success", False), ("hook-ssh" if svc == "ssh" else svc)
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return None
 
 
@@ -71,7 +86,14 @@ class Tail:
 
     def _open(self, end):
         try:
-            f = open(self.path, "rb")
+            st = os.lstat(self.path)
+            flags = os.O_RDONLY | os.O_NONBLOCK
+            if not (stat.S_ISLNK(st.st_mode) and st.st_uid in (0, os.geteuid())):
+                flags |= os.O_NOFOLLOW          # 只跟隨 root 或自己建立的連結
+            fd = os.open(self.path, flags)
+            if not stat.S_ISREG(os.fstat(fd).st_mode):   # FIFO、裝置檔會卡住主迴圈
+                os.close(fd); return
+            f = os.fdopen(fd, "rb")
         except OSError:
             return
         if end:
@@ -82,7 +104,7 @@ class Tail:
         data = self.buf + self.f.read(4 << 20)
         *lines, self.buf = data.split(b"\n")
         self.buf = self.buf[-(1 << 16):]
-        return [l.decode("utf-8", "replace") for l in lines]
+        return [(l if len(l) <= 16384 else l[:8192] + l[-8192:]).decode("utf-8", "replace") for l in lines]
 
     def lines(self):
         out = []
@@ -93,6 +115,11 @@ class Tail:
         if self.f:
             out += self._read()
             if st and st.st_ino != self.ino:
+                for _ in range(8):              # 輪替前把舊檔讀完（有上限）
+                    more = self._read()
+                    if not more:
+                        break
+                    out += more
                 self.f.close(); self.f = None
             elif st and os.fstat(self.f.fileno()).st_size < self.f.tell():   # 讀完再取大小，避免把成長中的檔案誤判為截斷
                 self.f.seek(0); self.buf = b""
@@ -101,6 +128,15 @@ class Tail:
             if self.f:
                 out += self._read()
         return out
+
+
+def offer(q, item):
+    """佇列滿了就丟棄可丟的事件，不讓背景執行緒卡住。"""
+    try:
+        q.put_nowait(item)
+        return True
+    except queue.Full:
+        return False
 
 
 def _bg(fn):
@@ -120,7 +156,7 @@ class Journal:
                     r = parse_ssh(d["MESSAGE"]) if isinstance(d.get("MESSAGE"), str) else None
                     if r:
                         q.put(("auth", float(d["__REALTIME_TIMESTAMP"]) / 1e6, *r, "ssh"))
-                except (ValueError, KeyError):
+                except (ValueError, KeyError, TypeError, AttributeError):
                     pass
         _bg(loop)
 
@@ -186,7 +222,7 @@ class SynCapture:
                     continue
                 r = parse_syn(pkt)
                 if r:
-                    q.put(("syn", time.time(), *r))
+                    offer(q, ("syn", time.time(), *r))
         _bg(loop)
 
 
@@ -207,7 +243,7 @@ def ancestors(pid, depth=3):
     out = []
     try:
         for _ in range(depth):
-            with open(f"/proc/{pid}/stat") as f:
+            with open(f"/proc/{pid}/stat", errors="replace") as f:
                 pid = int(f.read().rsplit(")", 1)[1].split()[1])
             if pid <= 1:
                 break

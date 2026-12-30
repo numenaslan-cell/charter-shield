@@ -1,0 +1,167 @@
+PASS install 
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+PASS HMAC 紀錄鏈完整（3 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+WARN 網頁服務帳號的連外管制未啟用
+PASS auth_request 服務 127.0.0.1:8899
+DOCTOR SUMMARY pass=16 warn=2 fail=0
+
+PASS doctor warns fail-open and egress off 
+== SSH via PAM ==
+PASS PAM: valid login works 
+PASS PAM: wrong password fails 
+PASS uninstall refused while PAM hook is wired 
+MEASURE spray evidence (before, port 2223) {"pam_service": "ashield-base (no hook)", "pam_count_lines": ["198.51.100.20 lab10", "198.51.100.20 lab11", "198.51.100.20 lab12", "198.51.100.20 lab13", "198.51.100.20 lab14"], "audit": [{"n": 6, "time": "2026-12-30T00:02:21.868864+00:00", "event": "detection", "rule": "spray_single", "action": "temp_ban", "evidence": {"users": 5, "failures": 5, "service": "ssh", "sample": ["lab10", "lab11", "lab12", "lab13", "lab14"], "median_gap": 3.62}}, {"n": 7, "time": "2026-12-30T00:02:21.926145+00:00", "event": "executed", "action": "temp_ban", "target": "198.51.100.20", "seconds": 900}], "nft_ban4": "table inet charter_shield {\n\tset ban4 {\n\t\ttype ipv4_addr\n\t\tflags timeout\n\t\telements = { 198.51.100.20 timeout 15m expires 14m55s948ms }\n\t}\n}\n", "nft_drop": ["ip saddr @ban4 counter packets 12 bytes 696 drop"]}
+MEASURE spray evidence (after, port 2224) {"pam_service": "ashield-pam", "pam_count_lines": ["198.51.100.20 lab10", "198.51.100.20 lab11", "198.51.100.20 lab12", "198.51.100.20 lab13", "198.51.100.20 lab14"], "audit": [{"n": 13, "time": "2026-12-30T00:03:02.414334+00:00", "event": "detection", "rule": "spray_single", "action": "temp_ban", "evidence": {"users": 5, "failures": 5, "service": "ssh", "sample": ["lab10", "lab11", "lab12", "lab13", "lab14"], "median_gap": 5.058}}, {"n": 14, "time": "2026-12-30T00:03:02.483207+00:00", "event": "executed", "action": "temp_ban", "target": "198.51.100.20", "seconds": 900}], "nft_ban4": "table inet charter_shield {\n\tset ban4 {\n\t\ttype ipv4_addr\n\t\tflags timeout\n\t\telements = { 198.51.100.20 timeout 15m expires 14m51s552ms }\n\t}\n}\n", "nft_drop": ["ip saddr @ban4 counter packets 12 bytes 696 drop"]}
+MEASURE unpaced SSH spray (15 tries) {"before": {"reached_password_check": 5, "max_per_account": 1, "tried": 6, "answered": 5, "midstream_timeouts": 0}, "after": {"reached_password_check": 5, "max_per_account": 1, "tried": 6, "answered": 5, "midstream_timeouts": 0}}
+PASS PAM spray stops at 5 
+MEASURE unpaced SSH guessing one account (10 tries) {"before": {"reached_password_check": 3, "max_per_account": 3, "tried": 4, "answered": 3, "midstream_timeouts": 0}, "after": {"reached_password_check": 3, "max_per_account": 3, "tried": 10, "answered": 10, "midstream_timeouts": 0}}
+PASS PAM guessing stops at 3 
+MEASURE SSH botnet on one account (12 IPs) {"before": {"reached_password_check": 12, "max_per_account": 12, "tried": 12, "answered": 12}, "after": {"reached_password_check": 3, "max_per_account": 3, "tried": 12, "answered": 12}}
+PASS PAM botnet on one account limited 
+MEASURE SSH botnet 60 tries over 20 accounts, 4 parallel {"before": {"reached_password_check": 60, "max_per_account": 3, "tried": 60, "answered": 60}, "after": {"reached_password_check": 54, "max_per_account": 3, "tried": 60, "answered": 60}}
+== own device ==
+PASS account guard active 
+PASS known SSH source passes guard after daemon restart 
+MEASURE owner from a new IP over SSH during guard {"result": "fail"}
+MEASURE owner from new IP during guard (sync hook) {"without_token": {"allow": false, "reason": "account_guard"}, "with_token": {"allow": true, "reason": ""}}
+PASS device token passes guard from new IP 
+PASS account lights recorded 
+== lights and masks ==
+PASS clean source V=63, web open 
+PASS admin needs authentication 
+PASS forged UA clears bit 1 
+PASS mask: bit1 off -> web open, login closed 
+PASS admin probing clears bit 6 
+PASS mask: bit6 off -> admin closed 
+198.51.100.50  V = 30 011110（左為位6） CAG
+  轉譯：胺基酸 Q（只作顯示）
+  位1 誠實：熄（紀錄 167）
+  位2 認錯：亮
+  位3 同一標準：亮
+  位4 不越界：亮
+  位5 契約：亮
+  位6 批准：熄（紀錄 170）
+  未豁免違規 2 次
+  存取：web=open  login=mask  admin=mask
+  #167 2026-12-30T00:10:19Z 位1 forged_ua：自稱 examplebot，但來源不在其公告網段內
+  #170 2026-12-30T00:10:25Z 位6 admin_probe：未經授權反覆存取管理區：600 秒內 5 次
+
+PASS lights survive restart 
+PASS waive restores 
+PASS mask: bit4 off -> web closed 
+PASS ban doubling 900/1800/3600 [900, 1800, 3600]
+PASS recidivism: closed and perm_ban requested, not executed 
+== deception ==
+PASS honey account over SSH clears bit 4 
+PASS bait served, bit 4 cleared 
+PASS bait token -> confirmed, perm_ban requested 
+PASS bait user over SSH -> confirmed 
+PASS bait token not in audit log 
+PASS tarpit slows low-V only {"low_v": 2.04, "clean": 0.03}
+== V=0 ==
+PASS session open 
+PASS bit 5 
+PASS bit 6 
+PASS bit 3 
+PASS bit 4 
+PASS bit 2 
+PASS no purge before V=0 
+PASS V=0 creates purge request {"accounts": [], "files": ["/srv/ashield-lab/www/up/planted1798589496.php"], "procs": ["5284@71084"], "basis": {"/srv/ashield-lab/www/up/planted1798589496.php": "inferred:web log (recorded writer pid=5186 uid=33)", "5284@71084": "inferred:timing (recorded uid=33)"}}
+198.51.100.60  V = 0 000000（左為位6） TTT
+  轉譯：胺基酸 F（只作顯示）
+  位1 誠實：熄（紀錄 235）
+  位2 認錯：熄（紀錄 230）
+  位3 同一標準：熄（紀錄 220）
+  位4 不越界：熄（紀錄 223）
+  位5 契約：熄（紀錄 215）
+  位6 批准：熄（紀錄 218）
+  未豁免違規 6 次，已達累犯
+  存取：web=recidivist  login=recidivist  admin=recidivist
+  #215 2026-12-30T00:11:42Z 位5 robots：無視 robots.txt：600 秒內存取禁止路徑 3 次
+  #218 2026-12-30T00:11:43Z 位6 admin_probe：未經授權反覆存取管理區：600 秒內 5 次
+  #220 2026-12-30T00:11:58Z 位3 tempo_regular：機械節奏：連續 30 個間隔平均 0.41 秒、變異係數 0.003（門檻 0.1）。啟發式判斷：只代表節奏像自動化程式，不是 AI 代理的證據；監控、API 用戶端、爬蟲也可能符合。
+  #223 2026-12-30T00:12:03Z 位4 trap_path：碰到陷阱路徑：正常使用者不會連到這裡
+  #230 2026-12-30T00:12:15Z 位2 no_backoff：被擋下後仍在 600 秒內重試 10 次
+  #235 2026-12-30T00:12:19Z 位1 honey_cred：使用了只放在誘餌設定檔裡的憑證，確認為攻擊者
+
+PASS nothing cleaned before approval 
+PASS purge approved 
+MEASURE purge result [{"id": "7f2113", "action": "purge", "target": "198.51.100.60", "by": "root", "ref": 235, "mode": "enforce", "at": 1798589547.6340299, "accounts": [], "sessions_killed": 1, "quarantined": ["/var/lib/charter-shield/quarantine/cebe683ef906-295c-planted1798589496.php"], "killed": ["5284@71084"], "skipped": []}]
+PASS file quarantined 
+PASS process killed 
+PASS session ended "    PID STAT COMMAND\n"
+PASS revocation published 
+== egress ==
+PASS before: www-data reaches TLS host 
+PASS egress not applied before approval 
+PASS egress_on approved 
+PASS TLS to non-allowlisted host blocked 
+PASS plain TCP blocked 
+PASS root unaffected 
+PASS inbound web still served 
+PASS allow one host 
+PASS DNS to allowed host blocked 
+===== Charter Shield Doctor 自我檢查 =====
+PASS Python 3.13.5
+PASS 規則文件與 29 個執行檔的 SHA-256 綁定一致（含安裝時釘選的文件雜湊）
+PASS nftables
+PASS 設定檔有效，模式 enforce
+PASS 程式檔權限正確（root 擁有，他人不可寫）
+PASS 管理者白名單：10.0.2.2, 192.0.2.50
+WARN 掛勾為 fail-open：憲盾停止時登入檢查會直接放行
+PASS PAM 掛勾已接上：ashield-pam
+PASS 密碼指紋金鑰權限正確
+PASS 紀錄金鑰權限正確
+PASS 回呼金鑰權限正確
+PASS 狀態目錄權限正確
+PASS HMAC 紀錄鏈完整（272 筆）
+PASS charter-shield 服務執行中
+PASS nft 規則表 inet charter_shield 存在
+PASS 事件來源：sshd:journald, web:/run/ashield-lab/access.log, syn-capture, attrib:fanotify, proc:netlink, files, outbound:nft, hook:socket, http:127.0.0.1:8899
+PASS www-data 連外管制生效中
+PASS 實測 www-data 連往未允許位址被擋下
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve.Monitor
+PASS www-data 不能使用 /run/systemd/resolve/io.systemd.Resolve
+PASS www-data 不能使用 /run/systemd/netif/io.systemd.Network
+PASS www-data 不能使用 /run/systemd/io.systemd.Hostname
+PASS www-data 不能使用 /run/cloud-init/share/final-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/config-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/network-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/local-return.sock
+PASS www-data 不能使用 /run/cloud-init/share/final.sock
+PASS www-data 不能使用 /run/cloud-init/share/config.sock
+PASS www-data 不能使用 /run/cloud-init/share/network.sock
+PASS www-data 不能使用 /run/cloud-init/share/local.sock
+PASS www-data 不能使用 /run/ssh-unix-local/socket
+PASS 連外管制開機還原已啟用
+PASS auth_request 服務 127.0.0.1:8899
+DOCTOR SUMMARY pass=32 warn=1 fail=0
+
+PASS doctor checks egress 
+PASS egress holds while daemon stopped 
+PASS boot unit restores egress 
+PASS doctor fails when rules missing 
+PASS daemon restart restores egress 
+PASS egress_off approved 
+== fail modes ==
+PASS doctor reports fail-closed 
+PASS fail-open / fail-closed behave {"nginx_open": 200, "nginx_closed": 500, "nginx_admin": 500, "pam_open": "ok", "pam_closed": "fail"}
+OK 288 筆紀錄驗證通過 head=288:d51f43575a237c6c14715aff3a5aad649775be1b81dc1de8e02e6df102cfa54b
+PASS verify-log 
+PASS Messiahs aigate_egress untouched 
+E2E3 SUMMARY pass=62 fail=0

@@ -3,11 +3,11 @@
 import random, sys, tempfile
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from shield import config
-from shield.auditlog import AuditLog
-from shield.detect import Detector
-from shield.firewall import NullFirewall
-from shield.gate import Gate
+from charter_shield import config
+from charter_shield.auditlog import AuditLog
+from charter_shield.detect import Detector
+from charter_shield.firewall import NullFirewall
+from charter_shield.gate import Gate
 
 
 class H:

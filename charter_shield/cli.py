@@ -1,10 +1,18 @@
-"""agent-shield 指令列。"""
+"""charter-shield 指令列。"""
 import argparse, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
 from . import VERSION, config, integrity
 from .auditlog import AuditLog, LogError
 from .daemon import Paths
-from .util import safe_display
+from .util import CONFUSABLE_WARNING, has_confusable, safe_display
+
+
+def _json(o):
+    """保留中文，但把隱形與同形字元寫成 JSON 跳脫碼。"""
+    out = []
+    for ch in json.dumps(o, ensure_ascii=False):
+        out.append(ch if ord(ch) < 128 or safe_display(ch) == ch else json.dumps(ch)[1:-1])
+    return "".join(out)
 
 P = Paths()
 
@@ -16,15 +24,18 @@ def call(**req):
     try:
         s.connect(P.ctl)
     except OSError:
-        sys.exit("連不上 agent-shield 服務（需要 root，且服務要在執行中）")
+        sys.exit("連不上 charter-shield 服務（需要 root，且服務要在執行中）")
     s.sendall((json.dumps(req) + "\n").encode())
-    buf = b""
-    while not buf.endswith(b"\n"):
+    buf = []
+    while not buf or not buf[-1].endswith(b"\n"):
         d = s.recv(65536)
         if not d:
             break
-        buf += d
-    return json.loads(buf)
+        buf.append(d)
+    s.close()
+    if not buf:
+        sys.exit("charter-shield 沒有回應")
+    return json.loads(b"".join(buf))
 
 
 def done(r):
@@ -36,27 +47,30 @@ def show_pending(p):
     left = int(p["expires"] - time.time())
     print(f"[{p['id']}] {p['action']} → {safe_display(p['target'])}（剩 {left} 秒，逾時不執行）")
     print(f"    理由：{safe_display(p['reason'])}")
+    ev = json.dumps(p.get("evidence") or {}, ensure_ascii=False)
+    if has_confusable(str(p["target"]) + ev) or "\\u" in p["reason"] or "\\u" in p["phrase"]:
+        print("    " + CONFUSABLE_WARNING)
     if p.get("evidence"):
-        print(f"    證據：{safe_display(json.dumps(p['evidence'], ensure_ascii=False))}")
+        print(f"    證據：{safe_display(ev, 200000)}")   # 審批畫面不截斷，清理清單要看得到全部
 
 
 def cmd_status(a):
     s = call(cmd="status")
     if a.json:
-        print(json.dumps(s, ensure_ascii=False)); return 0
-    print(f"Agent Shield {s['version']}｜模式 {s['mode']}｜已執行 {s['uptime']} 秒｜紀錄 {s['log_rows']} 筆")
+        print(_json(s)); return 0
+    print(f"Charter Shield {s['version']}｜模式 {s['mode']}｜已執行 {s['uptime']} 秒｜紀錄 {s['log_rows']} 筆")
     print("來源：" + ", ".join(s["sources"]))
     print("事件數：" + (", ".join(f"{k}={v}" for k, v in s["events"].items()) or "0"))
     for e in s["integrity_errors"]:
         print("完整性錯誤：" + e)
     now = time.time()
     for title, m in (("暫時封鎖", s["bans"]), ("限速", s["rate_limited"]), ("暫停登入", s["login_holds"]), ("帳號保護", s["guarded_accounts"])):
-        print(f"{title}（{len(m)}）：" + ", ".join(f"{k}({int(v - now)}s)" for k, v in m.items()))
+        print(f"{title}（{len(m)}）：" + ", ".join(f"{safe_display(k, 128)}({int(v - now)}s)" for k, v in m.items()))
     print(f"永久／網段封鎖（{len(s['permanent'])}）：" + ", ".join(s["permanent"]))
     print("已切斷對外連線：" + (", ".join(s["egress_cut"]) or "無"))
     print("連外管制：" + ("; ".join(f"{u} 只允許 {', '.join(v) or '（無）'}" for u, v in s["egress"].items()) or "未啟用"))
     if s.get("storm"):
-        print("分散式攻擊模式：" + ", ".join(f"{k}({int(v - now)}s)" for k, v in s["storm"].items() if v > now))
+        print("分散式攻擊模式：" + ", ".join(f"{k}({int(v - now)}s)" for k, v in s["storm"].items() if v > now) + "（unban <服務名> 可解除）")
     print("已鎖定帳號：" + (", ".join(s["locked"]) or "無"))
     print(f"待審（{len(s['pending'])}）")
     for p in s["pending"]:
@@ -86,7 +100,7 @@ def cmd_verify(a):
     head = rows[-1]["mac"] if rows else ""
     if a.anchor:
         n, _, m = a.anchor.partition(":")
-        if not n.isdigit() or not 0 < int(n) <= len(rows) or rows[int(n) - 1]["mac"] != m:
+        if not (n.isascii() and n.isdigit()) or not 0 < int(n) <= len(rows) or rows[int(n) - 1]["mac"] != m:
             print("FAIL 與外部保存的鏈頭不符"); return 1
     print(f"OK {len(rows)} 筆紀錄驗證通過 head={len(rows)}:{head}")
     return 0
@@ -105,7 +119,7 @@ def cmd_doctor(a):
     c = {"PASS": 0, "WARN": 0, "FAIL": 0}
     def say(level, msg):
         c[level] += 1; print(f"{level} {msg}")
-    print("===== Agent Shield Doctor 自我檢查 =====")
+    print("===== Charter Shield Doctor 自我檢查 =====")
     say("PASS" if sys.version_info >= (3, 11) else "FAIL", f"Python {sys.version.split()[0]}")
     installed = os.path.exists(P.conf) or os.path.exists(P.pin)
     errs = integrity.check(pin=P.pin if installed else None)
@@ -131,7 +145,7 @@ def cmd_doctor(a):
                 say("WARN", "掛勾為 fail-open：憲盾停止時登入檢查會直接放行")
             else:
                 say("PASS", "掛勾為 fail-closed")
-            pam = [f.name for f in Path("/etc/pam.d").glob("*") if f.is_file() and "agent-shield-pam" in f.read_text(errors="replace")]
+            pam = [f.name for f in Path("/etc/pam.d").glob("*") if f.is_file() and "charter-shield-pam" in f.read_text(errors="replace")]
             say("PASS" if pam else "WARN", "PAM 掛勾" + ("已接上：" + ", ".join(pam) if pam else "未接上"))
             import pwd
             for u in cfg["deception"]["honey_accounts"]:
@@ -143,10 +157,14 @@ def cmd_doctor(a):
                 say("WARN", f"已啟用保存期限：閒置 {cfg['lights']['retention']['days']} 天的來源紀錄會被捨棄")
             if cfg["shielding"]["shared"]["hook_only"]:
                 say("WARN", "暫時封鎖只在掛勾執行，沒接掛勾的服務不受保護")
-            k = P.state + "/pwfp.key"
-            if os.path.exists(k):
-                good = os.stat(k).st_uid == 0 and not os.stat(k).st_mode & 0o077
-                say("PASS" if good else "FAIL", "密碼指紋金鑰權限" + ("正確" if good else "過寬"))
+            for name, label in (("pwfp.key", "密碼指紋金鑰"), ("key", "紀錄金鑰"), ("callback.key", "回呼金鑰"), ("", "狀態目錄")):
+                k = os.path.join(P.state, name)
+                if os.path.lexists(k):
+                    st = os.lstat(k)
+                    good = st.st_uid == 0 and not st.st_mode & 0o077 and not os.path.islink(k)
+                    say("PASS" if good else "FAIL", label + "權限" + ("正確" if good else "過寬"))
+            if pam and cfg["shielding"]["storm"]["enabled"]:
+                say("WARN", "分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台")
             if cfg["mode"] == "monitor":
                 say("WARN", "目前是監看模式，不會實際封鎖")
             if not any(os.path.exists(f) for f in cfg["sources"]["web_logs"]):
@@ -157,11 +175,11 @@ def cmd_doctor(a):
             say("PASS", f"HMAC 紀錄鏈完整（{len(AuditLog(P.state, create=False).rows())} 筆）")
         except Exception as e:
             say("FAIL", f"HMAC 紀錄鏈：{e}")
-        up = subprocess.run(["systemctl", "is-active", "--quiet", "agent-shield"]).returncode == 0
-        say("PASS" if up else "FAIL", "agent-shield 服務" + ("執行中" if up else "未執行"))
+        up = subprocess.run(["systemctl", "is-active", "--quiet", "charter-shield"]).returncode == 0
+        say("PASS" if up else "FAIL", "charter-shield 服務" + ("執行中" if up else "未執行"))
         if shutil.which("nft"):
-            has = subprocess.run(["nft", "list", "table", "inet", "agent_shield"], capture_output=True).returncode == 0
-            say("PASS" if has else "FAIL", "nft 規則表 inet agent_shield " + ("存在" if has else "不存在"))
+            has = subprocess.run(["nft", "list", "table", "inet", "charter_shield"], capture_output=True).returncode == 0
+            say("PASS" if has else "FAIL", "nft 規則表 inet charter_shield " + ("存在" if has else "不存在"))
         if up:
             try:
                 s = call(cmd="status")
@@ -182,7 +200,7 @@ def cmd_doctor(a):
                             rc = subprocess.run(["setpriv", f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--clear-groups", "test", "-w", so]).returncode
                             say("PASS" if rc else "FAIL", f"{u} " + ("不能" if rc else "仍能") + f"使用 {so}")
                 if s["egress"]:
-                    on = subprocess.run(["systemctl", "is-enabled", "--quiet", "agent-shield-egress"]).returncode == 0
+                    on = subprocess.run(["systemctl", "is-enabled", "--quiet", "charter-shield-egress"]).returncode == 0
                     say("PASS" if on else "FAIL", "連外管制開機還原" + ("已啟用" if on else "未啟用"))
                 if cfg and cfg["hooks"]["http_listen"]:
                     up2 = "http:" + cfg["hooks"]["http_listen"] in s["sources"]
@@ -195,6 +213,13 @@ def cmd_doctor(a):
                 say("FAIL", f"控制通道：{e}")
     print(f"DOCTOR SUMMARY pass={c['PASS']} warn={c['WARN']} fail={c['FAIL']}")
     return 1 if c["FAIL"] else 0
+
+
+def probe_blocked(before, after, err):
+    """網域更新會重建規則表並把計數歸零，此時改看送出是否被核心拒絕。"""
+    if before is None or after is None:
+        return False
+    return after > before or (after <= before and "PermissionError" in err)
 
 
 def egress_probe(cfg, u, allow, say):
@@ -212,10 +237,10 @@ def egress_probe(cfg, u, allow, say):
         if rt.returncode or rt.stdout.startswith(("broadcast", "local")):
             continue
         before = count()
-        subprocess.run(["setpriv", f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--clear-groups", "python3", "-I", "-c",
-                        f"import socket; socket.socket(2,2).sendto(b'',('{dst}',9))"], capture_output=True, cwd="/")
+        p = subprocess.run(["setpriv", f"--reuid={pw.pw_uid}", f"--regid={pw.pw_gid}", "--clear-groups", "python3", "-I", "-c",
+                        f"import socket; socket.socket(2,2).sendto(b'',('{dst}',9))"], capture_output=True, text=True, cwd="/")
         after = count()
-        good = before is not None and after is not None and after > before
+        good = probe_blocked(before, after, p.stderr)
         say("PASS" if good else "FAIL", f"實測 {u} 連往未允許位址" + ("被擋下" if good else "未被擋下"))
         return
     say("WARN", f"找不到可用的測試路由，略過 {u} 的連外實測")
@@ -226,7 +251,7 @@ def cmd_lights(a):
     if "v" not in r:
         return done(r)
     if a.json:
-        print(json.dumps(r, ensure_ascii=False)); return 0
+        print(_json(r)); return 0
     print(f"{safe_display(r['subject'])}  V = {r['v']} {r['binary']}（左為位6） {r['codon']}")
     print("  轉譯：" + ("終止密碼子" if r["aa"] == "*" else f"胺基酸 {r['aa']}") + "（只作顯示）")
     for b in r["bits"]:
@@ -257,13 +282,14 @@ def cmd_egress_restore(a):
 
 def cmd_hook(a):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(5)
     s.connect(P.hook)
     s.sendall((json.dumps({"ip": a.ip, "user": a.user, "success": a.result == "ok", "service": a.service}) + "\n").encode())
     return 0
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="agent-shield", description=f"Agent Shield {VERSION}")
+    ap = argparse.ArgumentParser(prog="charter-shield", description=f"Charter Shield {VERSION}")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="前景執行常駐程式")
     x = sub.add_parser("status", help="狀態與待審清單"); x.add_argument("--json", action="store_true")

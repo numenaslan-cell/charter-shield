@@ -2,12 +2,12 @@ import base64, http.client, json, os, shutil, subprocess, sys, tempfile, time, u
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent)); sys.path.insert(0, str(HERE))
-from shield import config, hooks, integrity, lights as L
-from shield.auditlog import AuditLog
-from shield.daemon import Daemon
-from shield.detect import Detection, Detector
-from shield.firewall import Egress, NullFirewall
-from shield.gate import Gate, Host, Refused
+from charter_shield import config, hooks, integrity, lights as L
+from charter_shield.auditlog import AuditLog
+from charter_shield.daemon import Daemon
+from charter_shield.detect import Detection, Detector
+from charter_shield.firewall import Egress, NullFirewall
+from charter_shield.gate import Gate, Host, Refused
 from test_shield import CFG, FakeHost, rules
 
 IP = "198.51.100.5"
@@ -194,9 +194,9 @@ class V3(unittest.TestCase):
         srv.shutdown(); srv.server_close()
 
     def test_pam_fallback(self):
-        src = (config.ROOT / "deploy/agent-shield-pam").read_text()
+        src = (config.ROOT / "deploy/charter-shield-pam").read_text()
         p, conf = self.d + "/pam", self.d + "/c.json"
-        Path(p).write_text(src.replace("/run/agent-shield/hook.sock", self.d + "/none").replace("/etc/agent-shield/config.json", conf))
+        Path(p).write_text(src.replace("/run/charter-shield/hook.sock", self.d + "/none").replace("/etc/charter-shield/config.json", conf).replace("OWNER = 0", f"OWNER = {os.geteuid()}"))
         run = lambda: subprocess.run([sys.executable, p, "check"], env={"PAM_RHOST": IP, "PAM_USER": "u"}).returncode
         self.assertEqual(run(), 0)
         Path(conf).write_text(json.dumps({"hooks": {"fail_mode": "closed"}}))

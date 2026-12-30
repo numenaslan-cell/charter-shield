@@ -20,7 +20,7 @@ def V(s): return lights(s)["v"]
 def counted(): return Counter(l.split()[1] for l in open(L + "/pamcount"))
 def reset(): open(L + "/pamcount", "w").close()
 def hook(**m):
-    s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect("/run/agent-shield/hook.sock")
+    s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect("/run/charter-shield/hook.sock")
     s.sendall((json.dumps({"service": "labweb", **m}) + "\n").encode()); r = json.loads(s.makefile().readline()); s.close(); return r
 def gate(a, t):
     rid = cli("request", a, t).stdout.strip()
@@ -35,7 +35,7 @@ def tls(ip, who=as_web):
 
 
 def start(tarpit=False, fail="open"):
-    sh("systemctl", "stop", "agent-shield")
+    sh("systemctl", "stop", "charter-shield")
     cfg = {"mode": "enforce", "admin_allowlist": ["10.0.2.2", "192.0.2.50"],
            "sources": {"web_logs": [L + "/access.log"], "login_hook_group": "www-data", "capture_interfaces": ["ash0"]},
            "host": {"web_roots": ["/srv/ashield-lab/www"]},
@@ -44,16 +44,16 @@ def start(tarpit=False, fail="open"):
            "hooks": {"fail_mode": fail}, "shielding": {"storm": {"enabled": False}, "ssh_strict": {"enabled": False}, "budget": {"enabled": False}, "stale": {"enabled": False}}, "deception": {"tarpit": tarpit, "tarpit_seconds": 2}}
     with open(CONF, "w") as f: json.dump(cfg, f)
     os.chmod(CONF, 0o600)
-    sh("systemctl", "start", "agent-shield", check=True)
+    sh("systemctl", "start", "charter-shield", check=True)
     if not wait(lambda: cli("status").returncode == 0, 30):
-        print(sh("journalctl", "-u", "agent-shield", "-n", "30", "--no-pager").stdout); raise SystemExit(1)
+        print(sh("journalctl", "-u", "charter-shield", "-n", "30", "--no-pager").stdout); raise SystemExit(1)
     time.sleep(2)
 
 
 def fresh():
-    sh("systemctl", "stop", "agent-shield")
-    sh("nft", "delete", "table", "inet", "agent_shield")
-    for d in ("/etc/agent-shield", "/var/lib/agent-shield"):
+    sh("systemctl", "stop", "charter-shield")
+    sh("nft", "delete", "table", "inet", "charter_shield")
+    for d in ("/etc/charter-shield", "/var/lib/charter-shield"):
         if os.path.exists(d): os.rename(d, f"{d}.old-{time.time_ns()}")
 
 
@@ -81,7 +81,7 @@ def ssh_part():
     print("== SSH via PAM ==")
     ok("PAM: valid login works", s3("ok", src="198.51.100.11", user="lab10")["result"] == "ok")
     ok("PAM: wrong password fails", s3("brute", src="198.51.100.12", user="lab11", n=1)["answered"] == 1)
-    ok("uninstall refused while PAM hook is wired", "agent-shield-pam" in open("/etc/pam.d/ashield-pam").read() and sh("bash", str(ROOT / "install.sh"), "uninstall").returncode != 0)
+    ok("uninstall refused while PAM hook is wired", "charter-shield-pam" in open("/etc/pam.d/ashield-pam").read() and sh("bash", str(ROOT / "install.sh"), "uninstall").returncode != 0)
     for name, w, k in (("unpaced SSH spray (15 tries)", "spray", {"n": 15}),
                        ("unpaced SSH guessing one account (10 tries)", "brute", {"n": 10, "user": "lab12"}),
                        ("SSH botnet on one account (12 IPs)", "focus", {"n": 12, "user": "lab13"}),
@@ -97,8 +97,8 @@ def ssh_part():
                     "pam_service": "ashield-base (no hook)" if port == 2223 else "ashield-pam",
                     "pam_count_lines": open(L + "/pamcount").read().splitlines(),
                     "audit": [{"n": r["n"], "time": r["time"], "event": r["event"], **{x: r["data"][x] for x in ("rule", "action", "target", "seconds", "evidence") if x in r["data"]}} for r in ev[-2:]],
-                    "nft_ban4": sh("nft", "list", "set", "inet", "agent_shield", "ban4").stdout,
-                    "nft_drop": [l.strip() for l in sh("nft", "list", "chain", "inet", "agent_shield", "input").stdout.splitlines() if "@ban4" in l]})
+                    "nft_ban4": sh("nft", "list", "set", "inet", "charter_shield", "ban4").stdout,
+                    "nft_drop": [l.strip() for l in sh("nft", "list", "chain", "inet", "charter_shield", "input").stdout.splitlines() if "@ban4" in l]})
             for b in list(st()["bans"]): cli("unban", b)
             for b in list(st()["guarded_accounts"]): cli("unban", b)
             cli("unban", "198.51.100.20"); cli("waive", "198.51.100.20", "all", "--reason", "lab"); clear()
@@ -164,7 +164,7 @@ def rest():
         ok("bait token -> confirmed, perm_ban requested", pend("perm_ban", "198.51.100.54/32") and V("198.51.100.54") == 62)
         s3("brute", src="198.51.100.53", user=usr[1], n=1)
         ok("bait user over SSH -> confirmed", pend("perm_ban", "198.51.100.53/32"))
-        ok("bait token not in audit log", tok[1] not in open("/var/lib/agent-shield/log.jsonl").read())
+        ok("bait token not in audit log", tok[1] not in open("/var/lib/charter-shield/log.jsonl").read())
     clear()
     start(tarpit=True); cli("unban", "198.51.100.53")
     slow, fast = get("198.51.100.53"), get("198.51.100.55")
@@ -224,25 +224,25 @@ def rest():
     ok("DNS to allowed host blocked", as_web("python3", "-c", f"import socket; socket.socket(2,2).sendto(b'x',('{B}',53))").returncode != 0)
     d = cli("doctor").stdout; print(d)
     ok("doctor checks egress", "PASS 實測 www-data" in d and cli("doctor").returncode == 0)
-    sh("systemctl", "stop", "agent-shield")
+    sh("systemctl", "stop", "charter-shield")
     ok("egress holds while daemon stopped", not tls(A))
-    sh("nft", "delete", "table", "inet", "agent_shield_egress")
-    sh("systemctl", "restart", "agent-shield-egress")
+    sh("nft", "delete", "table", "inet", "charter_shield_egress")
+    sh("systemctl", "restart", "charter-shield-egress")
     ok("boot unit restores egress", not tls(A) and tls(B))
     start()
-    sh("nft", "delete", "table", "inet", "agent_shield_egress")
+    sh("nft", "delete", "table", "inet", "charter_shield_egress")
     ok("doctor fails when rules missing", cli("doctor").returncode != 0)
     start()
     ok("daemon restart restores egress", not tls(A))
     ok("egress_off approved", gate("egress_off", "www-data") and tls(A))
 
     print("== fail modes ==")
-    sh("systemctl", "stop", "agent-shield")
+    sh("systemctl", "stop", "charter-shield")
     r = {"nginx_open": code("198.51.100.80"), "nginx_closed": code("198.51.100.80", port=8091), "nginx_admin": code("198.51.100.80", "/admin/?authed=1"),
          "pam_open": s3("ok", src="198.51.100.80", user="lab15")["result"]}
     start(fail="closed")
     ok("doctor reports fail-closed", "PASS 掛勾為 fail-closed" in cli("doctor").stdout)
-    sh("systemctl", "stop", "agent-shield")
+    sh("systemctl", "stop", "charter-shield")
     r["pam_closed"] = s3("ok", src="198.51.100.80", user="lab15")["result"]
     ok("fail-open / fail-closed behave", r["nginx_open"] == 200 and r["nginx_closed"] == 500 and r["nginx_admin"] == 500 and r["pam_open"] == "ok" and r["pam_closed"] == "fail", r)
     start()
