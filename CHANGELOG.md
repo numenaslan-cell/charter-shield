@@ -1,5 +1,8 @@
 # 變更紀錄
 
+## 0.8.0（2026-12-30）
+- 新增現場測試工具包：`docs/FIELD-TEST.md`、`docs/FIELD-TEST.en.md`，以及 `scripts/field-deploy.sh`、`field-collect.sh`、`field-report.py`、`field-teardown.sh`。預設監看模式。未租用主機。實驗 VM 預演結果標示為預演，不是真實流量。
+
 ## 0.7.1（2026-12-30）
 - 新增 Docker 一鍵試用 `./try.sh`（`--auto`、`--ci`、`--en`、`--zh`、`--clean`）。容器內以監看模式重播 SSH 噴灑與網頁探測，顯示燈號與偵測，並驗證 HMAC 紀錄鏈。
 - 容器試用不重播連接埠掃描：封包擷取忽略 loopback，而無網路容器只有 loopback。
