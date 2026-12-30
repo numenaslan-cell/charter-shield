@@ -1,0 +1,55 @@
+Building charter-shield:local locally...
+憲盾 Docker 試用：容器內監看模式，不會修改這台主機的防火牆。
+重播 SSH 密碼噴灑（多個帳號，來源 198.51.100.23）。
+重播網頁探測（/.env、/.git/config、/phpmyadmin/，來源 198.51.100.24）。
+連接埠掃描依賴封包擷取，而擷取會忽略 loopback。這個無網路容器只有 loopback，因此不重播連接埠掃描。
+#1 2026-12-30T10:08:36Z hardware_baseline {"msr_loaded": false, "edac": false, "boot_files": []}
+#2 2026-12-30T10:08:36Z started {"version": "0.7.0", "mode": "monitor", "sources": ["sshd:/var/log/auth.log", "web:/var/log/nginx/access.log", "hardware:poll-only", "hook:socket", "http_unix:/run/charter-shield/auth.sock", "http:127.0.0.1:8899"], "integrity_errors": [], "jitter_enabled": false, "jitter_hash": "", "constitution": "5b0463fe009a85f1aa7e979980c846a5e41123db65202aa4a84e0bada9a0a15c", "config": "1f530650a154e8bf37ce2fe2a7ec31a9faeb14ea32627af711d685e443e0baed"}
+#3 2026-12-30T10:08:37Z detection {"mode": "monitor", "rule": "spray_single", "reason": "密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次", "evidence": {"users": 5, "failures": 5, "service": "ssh", "sample": ["alice", "bob", "carol", "dave", "erin"], "median_gap": 0.206}, "ts": 1798625317.3849797, "src": "198.51.100.23", "action": "temp_ban", "proposals": []}
+#4 2026-12-30T10:08:37Z executed {"action": "temp_ban", "target": "198.51.100.23", "ref": 3, "mode": "monitor", "by": "auto", "at": 1798625317.4182415, "until": 1798626217.4182415, "seconds": 900}
+#5 2026-12-30T10:08:37Z violation {"subject": "198.51.100.23", "bit": 5, "rule": "spray_single", "ref": 3, "reason": "密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次", "v": 47, "at": 1798625317.4317868}
+#6 2026-12-30T10:08:38Z detection {"mode": "monitor", "rule": "web_probe", "reason": "漏洞探測：300 秒內探測 3 個不同的敏感路徑（門檻 3）", "evidence": {"hits": 3, "paths": ["/.env", "/.git/config", "/phpmyadmin/"]}, "ts": 1798625318.0, "src": "198.51.100.24", "action": "temp_ban", "proposals": []}
+#7 2026-12-30T10:08:38Z executed {"action": "temp_ban", "target": "198.51.100.24", "ref": 6, "mode": "monitor", "by": "auto", "at": 1798625318.3201332, "until": 1798626218.3201332, "seconds": 900}
+#8 2026-12-30T10:08:38Z violation {"subject": "198.51.100.24", "bit": 4, "rule": "web_probe", "ref": 6, "reason": "漏洞探測：300 秒內探測 3 個不同的敏感路徑（門檻 3）", "v": 55, "at": 1798625318.333263}
+
+198.51.100.23  V = 47 101111（左為位6） AAC
+  轉譯：胺基酸 N（只作顯示）
+  位1 誠實：亮
+  位2 認錯：亮
+  位3 同一標準：亮
+  位4 不越界：亮
+  位5 契約：熄（紀錄 5）
+  位6 批准：亮
+  未豁免違規 1 次
+  存取：web=open  login=open  admin=open
+  #5 2026-12-30T10:08:37Z 位5 spray_single：密碼噴灑：300 秒內同一來源試了 5 個帳號（門檻 5），平均每個 1.0 次
+
+198.51.100.24  V = 55 110111（左為位6） AGA
+  轉譯：胺基酸 R（只作顯示）
+  位1 誠實：亮
+  位2 認錯：亮
+  位3 同一標準：亮
+  位4 不越界：熄（紀錄 8）
+  位5 契約：亮
+  位6 批准：亮
+  未豁免違規 1 次
+  存取：web=mask  login=mask  admin=mask
+  #8 2026-12-30T10:08:38Z 位4 web_probe：漏洞探測：300 秒內探測 3 個不同的敏感路徑（門檻 3）
+
+Charter Shield 0.7.0｜模式 monitor｜已執行 13 秒｜紀錄 8 筆
+來源：sshd:/var/log/auth.log, web:/var/log/nginx/access.log, hardware:poll-only, hook:socket, http_unix:/run/charter-shield/auth.sock, http:127.0.0.1:8899
+事件數：auth=6, web=4
+暫時封鎖（2）：198.51.100.23(886s), 198.51.100.24(887s)
+限速（0）：
+暫停登入（0）：
+帳號保護（0）：
+永久／網段封鎖（0）：
+已切斷對外連線：無
+連外管制：未啟用
+已鎖定帳號：無
+待審（0）
+
+OK 8 筆紀錄驗證通過 head=8:cd168818359a55bae716c5864d2b055e2c7c8e09ab9ae2a6b2879330e181318f
+
+試用完成：看到偵測紀錄，且 HMAC 紀錄鏈驗證通過。
+CI_RC=0

@@ -1,5 +1,9 @@
 # 變更紀錄
 
+## 0.7.1（2026-12-30）
+- 新增 Docker 一鍵試用 `./try.sh`（`--auto`、`--ci`、`--en`、`--zh`、`--clean`）。容器內以監看模式重播 SSH 噴灑與網頁探測，顯示燈號與偵測，並驗證 HMAC 紀錄鏈。
+- 容器試用不重播連接埠掃描：封包擷取忽略 loopback，而無網路容器只有 loopback。
+
 ## 0.7.0（2026-12-30）
 - **(a) Unix socket + SO_PEERCRED**：新增 `/run/charter-shield/auth.sock`（`deploy/nginx-shield-unix.conf`）以 `SO_PEERCRED` 驗證呼叫者 UID/GID，取代開放給所有本機帳號的 `127.0.0.1:8899`（舊版 TCP 仍保留供移轉，doctor 會提示移轉警告）。
 - **(b) IPv6 /64 彙總與封鎖**：依 `response.ipv6_prefix`（預設 64）將 IPv6 偵測、暫時封鎖、限速與解除封鎖改以 `/64` 網段計；nftables `ban6`／`slow6` 改用 `flags interval,timeout;` 並以遮罩彙總限速。

@@ -264,3 +264,17 @@ ASHIELD_LAB=yes sudo -E python3 sim/e2e_v04.py      # 重開機後加 --after-re
 程式碼 PolyForm Noncommercial 1.0.0（LICENSE）；CONSTITUTION.md 與 APPENDIX-6BIT.md 文字 CC BY-NC 4.0（LICENSE-TEXT.md）。© 2026 陳嗣傑 Messiah D
 
 第三方內容依原授權，見 THIRD_PARTY_NOTICES.md。
+
+
+## Docker 一鍵試用
+
+```
+./try.sh
+./try.sh --auto --zh
+./try.sh --ci
+./try.sh --clean
+```
+
+這會在本機建立映像，並在沒有網路的拋棄式容器內以監看模式重播 SSH 密碼噴灑與網頁探測，顯示燈號、偵測紀錄，並驗證 HMAC 紀錄鏈。容器需要 `NET_ADMIN`，因為常駐程式啟動時會建立自己的 nftables 表；`--network none` 讓這個表只存在容器內，不會改主機防火牆。
+
+限制：這不是真實主機部署。容器沒有 systemd、journald、PAM 或主機 fanotify。封包擷取會忽略 loopback，而無網路容器只有 loopback，所以試用不重播連接埠掃描。監看模式只記錄，不會真的封鎖。

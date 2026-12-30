@@ -121,3 +121,17 @@ End-to-end tests in `sim/` are for disposable VMs only. After changing code run 
 ## License
 
 Code: PolyForm Noncommercial 1.0.0 (LICENSE). Text of CONSTITUTION.md and APPENDIX-6BIT.md: CC BY-NC 4.0 (LICENSE-TEXT.md). Third-party content: THIRD_PARTY_NOTICES.md. © 2026 陳嗣傑 Messiah D
+
+
+## Docker one-command trial
+
+```
+./try.sh
+./try.sh --auto --en
+./try.sh --ci
+./try.sh --clean
+```
+
+This builds a local image and, in a throwaway container with no network, runs monitor mode, replays an SSH password spray and web probes, shows the lights and detections, and verifies the HMAC log chain. The container is given `NET_ADMIN` because the daemon creates its own nftables table at startup. With `--network none`, that table stays inside the container and does not change the host firewall.
+
+Limits: this is not a real host deployment. The container has no systemd, journald, PAM, or host fanotify. Packet capture ignores loopback, and a container with no network has only loopback, so the trial does not replay a port scan. Monitor mode records actions and does not enforce bans.
