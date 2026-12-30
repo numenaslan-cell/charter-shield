@@ -1,0 +1,12 @@
+# 憲盾 Docker 試用。容器內是監看模式，不會改主機防火牆。
+# 一鍵導覽請用 ./try.sh
+services:
+  charter-shield:
+    build: .
+    image: charter-shield:local
+    network_mode: none
+    cap_add:
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"

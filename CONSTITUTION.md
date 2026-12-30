@@ -68,7 +68,7 @@ Charter Shield defends only the host it runs on and never strikes back. Detectio
 
 | 路徑 | SHA-256 |
 |---|---|
-| `charter_shield/__init__.py` | `718e7e73c22e6269158be93f26ea3b27736c8d278f86b52ef38afdb1dbc065ae` |
+| `charter_shield/__init__.py` | `df1fc6fd4a247f6837774fd7ba424dbbe82b790c23043f150a323c56a9b9c80d` |
 | `charter_shield/attrib.py` | `250047df51076ee5ec3b989dbf59ffc93a2d3269739748b66fa2357e350152b4` |
 | `charter_shield/auditlog.py` | `133a6dc26f38e33b77a240e5a7b7bc05a84cf907829c3850cc9c66ef5876781d` |
 | `charter_shield/cli.py` | `ecfada938fe49447cc85b55313656bd3cdcb25077521fbffb7a59e7e07f63e5d` |
