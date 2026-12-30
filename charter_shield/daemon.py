@@ -1,6 +1,6 @@
 """常駐程式：收集事件 → 偵測 → 閘門。單一執行緒處理，CLI 透過 root 專用 socket 下指令。"""
 import grp, json, os, queue, signal, socket, stat, struct, sys, threading, time
-from . import VERSION, attrib, collect, config, hardware, hooks, integrity, perfmon
+from . import VERSION, attrib, collect, config, hardware, hooks, integrity, perfmon, proxy
 from .auditlog import AuditLog, LogError
 from .detect import Detection, Detector, _norm_path
 from .util import cap, clean_str, read_private, write_all
@@ -71,8 +71,13 @@ class Daemon:
             self.observe = False      # 雜湊不符時完全不碰防火牆，既有規則原樣保留
         else:
             self.nft.setup(observe, enforce=(mode == "enforce"))
+        self.proxy = proxy.TrustedProxyResolver(self.cfg["proxy"])
+        cf_cfg = self.cfg["proxy"]["cloudflare"]
+        self.cf_api = proxy.CloudflareAPI(cf_cfg) if (self.proxy.enabled and self.proxy.cf_enabled and cf_cfg.get("api_enabled")) else None
+        self.proxy_warned = {}
+        self.next_cf_refresh = 0.0
         self.gate = Gate(self.cfg, self.log, self.nft if mode == "enforce" else NullFirewall(), host, mode=mode,
-                         egress=Egress(self.cfg) if mode == "enforce" else None)
+                         egress=Egress(self.cfg) if mode == "enforce" else None, proxy=self.proxy, cf_api=self.cf_api)
         self.mem = os.path.join(paths.state, "memory.json")
         self.learned, self.learned_dirty = {}, False
         self.restore()
@@ -515,6 +520,17 @@ class Daemon:
             self.feed_dev(ds, ip, q["device"])
             return {"ok": True}
         # nginx
+        pr = getattr(self, "proxy", None)
+        if pr and pr.enabled:
+            try:
+                ip, via_proxy, warn = pr.resolve(ip, q.get("proxy_headers"))
+            except proxy.ProxyHeaderError as e:
+                self._proxy_warn(now, "proxy_bad_header", ip, str(e))
+                return {"error": "bad_proxy_header"}
+            if warn:
+                self._proxy_warn(now, "proxy_spoof", ip, warn)
+            if via_proxy:
+                g.mark_proxied(ip)
         dev = q.get("device", "")
         feed = lambda ds: self.feed_dev(ds, ip, dev)
         tok = det.bait.get("token")
@@ -547,12 +563,38 @@ class Daemon:
             r["delay"] = min(30, dec["tarpit_seconds"])
         return r
 
+    def _proxy_warn(self, now, kind, peer, reason):
+        key = (kind, peer)
+        if now - self.proxy_warned.get(key, 0) > 300:
+            cap(self.proxy_warned, 5000)
+            self.proxy_warned[key] = now
+            self.log.write(kind, src=peer, reason=reason[:200])
+
+    def proxy_upkeep(self, mono):
+        if not (self.proxy.enabled and self.proxy.cf_enabled and self.proxy.cf_cache):
+            return
+        if mono < self.next_cf_refresh:
+            return
+        self.next_cf_refresh = mono + min(300, self.proxy.cf_cache.refresh_seconds)
+        if not self.proxy.cf_cache.needs_refresh():
+            return
+        def work():
+            ok, err = self.proxy.cf_cache.refresh()
+            if not ok:
+                print(f"Cloudflare IP 網段更新失敗（沿用舊快取）：{err}", file=sys.stderr)
+        threading.Thread(target=work, daemon=True).start()
+
     def poll_files(self):
         now = time.time()
         for kind, t in self.tails:
             for line in t.lines():
                 if kind == "web":
-                    r = collect.parse_web(line)
+                    pr = getattr(self, "proxy", None)
+                    try:
+                        r = collect.parse_web(line, pr if (pr and pr.enabled) else None)
+                    except proxy.ProxyHeaderError as e:
+                        self._proxy_warn(now, "proxy_bad_header", "log", str(e))
+                        continue
                     if r:
                         ts = r[0] if now - 86400 <= r[0] <= now + 300 else now   # 離譜的時間戳改用現在
                         self.dispatch(("web", ts, *r[1:]))
@@ -772,6 +814,7 @@ class Daemon:
             if mono >= getattr(self, "next_up", 0):
                 self.next_up = mono + min(60, self.cfg["egress"]["refresh_seconds"])
                 self.egress_upkeep()
+                self.proxy_upkeep(mono)
             if mono >= nxt_gc:
                 nxt_gc = mono + 60
                 self.det.gc(now)

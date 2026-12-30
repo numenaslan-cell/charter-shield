@@ -1,5 +1,11 @@
 # 變更紀錄
 
+## 0.6.0（2026-12-30）
+- 新增受信任反向代理與 Cloudflare 支援（`charter_shield/proxy.py`）：只在 TCP 對端屬於 `proxy.trusted_proxies` 或 Cloudflare 公布網段時才採信 `CF-Connecting-IP`／`X-Forwarded-For`（取最右側非受信任位址）／`X-Real-IP`；忽略並記錄未受信任對端偽造的標頭，拒絕受信任對端的畸形標頭。
+- 內建 Cloudflare IPv4/IPv6 網段快取與定期更新（`proxy-refresh` 指令），更新失敗時自動沿用上一份有效快取。
+- 絕不於 nftables 封鎖受信任代理或 Cloudflare 節點；經代理連入的來源改在 nginx `auth_request` 掛勾層執行封鎖，並提供選用 Cloudflare Access Rules API（預設關閉，金鑰僅取自環境變數）。
+- 新增 `deploy/nginx-proxy-realip.conf`、`deploy/nginx-shield-proxy.conf` 與 `doctor` 代理設定檢查。
+
 ## 0.5.0（2026-12-30）
 - 硬體防線：doctor 檢查核心 lockdown、msr 模組封鎖與載入狀態、`/dev/cpu/*/msr`、CPU 廠牌與微碼、EDAC 修正錯誤計數；新增 `charter-shield hardware [--harden]`。
 - ECC 修正錯誤暴增時寫入 `hardware_alert`；沒有 EDAC 時回報無法偵測。

@@ -132,7 +132,7 @@ charter-shield report-login <ip> <user> <ok|fail> [--service web]
 - 登入掛勾：設定 `sources.login_hook_group`，應用程式對 `/run/charter-shield/hook.sock` 寫一行 `{"ip":"198.51.100.7","user":"amy","success":false,"service":"web"}`。也可以寫進 `sources.login_hook_files` 指定的檔案。
 - 同步掛勾（建議）：驗證密碼前送 `{"op":"check","ip":"...","user":"..."}`，讀回 `{"allow":false,"reason":"..."}` 就拒絕；驗證後送 `{"op":"report","ip":"...","user":"...","success":false}` 並等回覆。範例見 sim/loginapp.py。
 - 毫秒精度：在 nginx 的 log_format 最後加上 ` msec=$msec`。沒有的話，平均間隔不到 2 秒的節奏不判斷。
-- 網站在 CDN 或反向代理後面時，本版不支援（會把代理的 IP 當成來源）。
+- 網站在 CDN 或反向代理後方時，請啟用 `proxy` 設定（指定 `trusted_proxies` 或 `proxy.cloudflare.enabled`）並搭配 `deploy/nginx-proxy-realip.conf` 與 `deploy/nginx-shield-proxy.conf`。憲盾只在 TCP 對端屬於受信任代理或 Cloudflare 網段時才採信 `CF-Connecting-IP`／`X-Forwarded-For`（取最右側非受信任位址）／`X-Real-IP`，絕不在防火牆封鎖代理節點，改於 nginx 掛勾層（及選用的 Cloudflare API）封鎖真實來源。
 
 - 裝置權杖：check 與 report 可附 `device`（應用程式發給已登入裝置的隨機值，至少 16 字元）。曾成功登入的裝置換 IP 後仍可通過帳號保護。只保存雜湊。
 - 撤銷清單：`{"op":"revocations","ip":"127.0.0.1","user":""}` 回傳已批准清理的來源與帳號，由應用程式撤銷自己的工作階段與權杖。
@@ -222,7 +222,7 @@ fanotify 記錄寫入網站檔案的 pid、uid 與譜系。譜系能追到某條
 
 ## 限制
 
-- 不支援位於 CDN 或反向代理後方的網站。
+- 位於 CDN 或反向代理後方的網站需啟用 `proxy` 與 nginx `auth_request` 掛勾才能封鎖真實來源（SSH 與連接埠掃描仍以直接 TCP 對端為準）；選用的 Cloudflare API 封鎖預設關閉、金鑰僅取自環境變數，且僅以本機模擬伺服器驗證，未對真實 Cloudflare 帳號實測。
 - 燈號預設不過期，誤判需人工 waive。
 - 攻擊者可持續觸發分散式攻擊模式，擋住從新地點用密碼登入的人。管理者請備妥金鑰登入或主控台。
 - IPv6 的偵測與封鎖以單一位址計。偽造來源的 SYN 可讓別人被暫時封鎖。

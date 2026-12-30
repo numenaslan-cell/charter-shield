@@ -1,7 +1,7 @@
 """charter-shield 指令列。"""
 import argparse, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
-from . import VERSION, config, hardware, integrity, perfmon
+from . import VERSION, config, hardware, integrity, perfmon, proxy
 from .auditlog import AuditLog, LogError
 from .daemon import Paths
 from .util import CONFUSABLE_WARNING, has_confusable, safe_display
@@ -215,6 +215,8 @@ def cmd_doctor(a):
                     say("WARN", "程序監看只能輪詢，短命程序容易漏掉")
             except Exception as e:
                 say("FAIL", f"控制通道：{e}")
+    if cfg:
+        proxy.proxy_doctor(cfg, say)
     hardware_doctor(say)
     print(f"DOCTOR SUMMARY pass={c['PASS']} warn={c['WARN']} fail={c['FAIL']}")
     return 1 if c["FAIL"] else 0
@@ -358,6 +360,21 @@ def cmd_lights(a):
     return 0
 
 
+def cmd_proxy_refresh(a):
+    cfg = config.load(P.conf)
+    cf = cfg["proxy"]["cloudflare"]
+    if not cf["enabled"]:
+        print("proxy.cloudflare.enabled 為 false，無須更新")
+        return 0
+    cache = proxy.CloudflareCache(cf)
+    ok, err = cache.refresh()
+    if ok:
+        print(f"已更新 Cloudflare IP 快取：{len(cache.nets)} 筆網段 -> {cache.cache_file}")
+        return 0
+    print(f"更新失敗（目前快取 {len(cache.nets)} 筆）：{err}", file=sys.stderr)
+    return 1
+
+
 def cmd_egress_restore(a):
     """開機時在 daemon 之前，依紀錄還原連外管制。"""
     from .firewall import Egress
@@ -399,6 +416,7 @@ def main(argv=None):
     x = sub.add_parser("lights", help="六位元燈號"); x.add_argument("subject", help="IP 或 acct:帳號"); x.add_argument("--json", action="store_true")
     x = sub.add_parser("waive", help="豁免違規、恢復燈號"); x.add_argument("subject"); x.add_argument("which", help="all、bit1–bit6 或紀錄編號"); x.add_argument("--reason", required=True)
     sub.add_parser("egress-restore", help="開機還原連外管制")
+    sub.add_parser("proxy-refresh", help="更新 Cloudflare IP 網段快取")
     a = ap.parse_args(argv)
     if a.cmd == "egress-learn":
         if a.user:
@@ -416,7 +434,7 @@ def main(argv=None):
     if a.cmd == "request":
         return done(call(cmd="request", action=a.action, target=a.target, reason=a.reason))
     return {"status": cmd_status, "doctor": cmd_doctor, "verify-log": cmd_verify, "events": cmd_events,
-            "approve": cmd_approve, "hardware": cmd_hardware, "lights": cmd_lights, "egress-restore": cmd_egress_restore, "report-login": cmd_hook}[a.cmd](a)
+            "approve": cmd_approve, "hardware": cmd_hardware, "lights": cmd_lights, "egress-restore": cmd_egress_restore, "proxy-refresh": cmd_proxy_refresh, "report-login": cmd_hook}[a.cmd](a)
 
 
 if __name__ == "__main__":

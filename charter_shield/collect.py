@@ -48,8 +48,12 @@ def _web_ts(t):
     return datetime.strptime(t, "%d/%b/%Y:%H:%M:%S %z").timestamp()
 
 
-def parse_web(line):
-    """nginx / apache combined 格式。行尾可選加 msec=$msec 取得毫秒精度。"""
+_XFF_LOG = re.compile(r'\bxff="([^"]{0,1024})"')
+_CF_LOG = re.compile(r'\bcf_ip="([^"]{0,256})"')
+
+
+def parse_web(line, proxy=None):
+    """nginx / apache combined 格式。行尾可選加 msec=$msec、xff="..."、cf_ip="..."。"""
     m = _WEB.match(line)
     if not m:
         return None
@@ -61,6 +65,16 @@ def parse_web(line):
         ts = float(ms[1]) if ms else _web_ts(m["t"])
     except (ValueError, OverflowError):
         return None
+    if proxy is not None and proxy.enabled:
+        hdrs = {}
+        xm = _XFF_LOG.search(line, m.end())
+        if xm and xm[1] != "-":
+            hdrs["X-Forwarded-For"] = xm[1]
+        cm = _CF_LOG.search(line, m.end())
+        if cm and cm[1] != "-":
+            hdrs["CF-Connecting-IP"] = cm[1]
+        if hdrs:
+            ip, _, _ = proxy.resolve(ip, hdrs)
     parts = m["req"].split(" ")
     ua = _UA.match(line)
     return ts, ip, (parts[1] if len(parts) > 1 else parts[0]), int(m["s"]), bool(ms), (ua[1] if ua else "")

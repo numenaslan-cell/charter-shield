@@ -497,5 +497,27 @@
       "samples": 3,
       "max_processes": 256
     }
+  },
+  "proxy": {
+    "enabled": false,
+    "trusted_proxies": [],
+    "cloudflare": {
+      "enabled": false,
+      "ips_v4_url": "https://www.cloudflare.com/ips-v4",
+      "ips_v6_url": "https://www.cloudflare.com/ips-v6",
+      "refresh_seconds": 86400,
+      "cache_file": "/var/lib/charter-shield/cloudflare-ips.json",
+      "api_enabled": false,
+      "api_token_env": "CLOUDFLARE_API_TOKEN",
+      "zone_id": "",
+      "api_base_url": "https://api.cloudflare.com/client/v4",
+      "ban_mode": "block"
+    },
+    "headers": [
+      "CF-Connecting-IP",
+      "X-Forwarded-For",
+      "X-Real-IP"
+    ],
+    "enforce_at": "hook"
   }
 }
