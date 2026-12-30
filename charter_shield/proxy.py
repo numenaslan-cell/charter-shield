@@ -287,13 +287,13 @@ def proxy_doctor(cfg, say):
         say("FAIL", "已啟用 proxy，但 trusted_proxies 為空且未啟用 cloudflare")
     else:
         say("PASS", f"已啟用受信任代理模式（靜態網段 {len(trusted)} 筆，Cloudflare={'開' if cf.get('enabled') else '關'}）")
-    for n in trusted:
+    for idx, entry in enumerate(trusted, 1):
         try:
-            net = ipaddress.ip_network(n, strict=False)
+            net = ipaddress.ip_network(entry, strict=False)
             if net.prefixlen == 0:
-                say("FAIL", f"proxy.trusted_proxies 不可包含全網段 {n}")
+                say("FAIL", f"proxy.trusted_proxies 第 {idx} 項不可包含全網段")
         except ValueError:
-            say("FAIL", f"proxy.trusted_proxies 格式不合法：{n}")
+            say("FAIL", f"proxy.trusted_proxies 第 {idx} 項格式不合法")
     if not cfg.get("hooks", {}).get("http_listen"):
         say("FAIL", "啟用 proxy 時必須啟用 hooks.http_listen，才能在掛勾層封鎖真實用戶端")
     else:
