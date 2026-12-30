@@ -132,6 +132,6 @@ test_proxy_doctor_checks (test_v06.TestV06Proxy.test_proxy_doctor_checks) ... ok
 test_xff_rightmost_nontrusted_and_spoof (test_v06.TestV06Proxy.test_xff_rightmost_nontrusted_and_spoof) ... ok
 
 ----------------------------------------------------------------------
-Ran 129 tests in 2.902s
+Ran 129 tests in 2.879s
 
 OK

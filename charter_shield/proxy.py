@@ -315,8 +315,8 @@ def proxy_doctor(cfg, say):
                 say("FAIL", "已啟用 Cloudflare API 封鎖但未設定 proxy.cloudflare.zone_id")
             else:
                 say("PASS", "已設定 proxy.cloudflare.zone_id")
-            env_name = cf.get("api_token_env", "CLOUDFLARE_API_TOKEN")
-            if os.environ.get(env_name):
-                say("PASS", f"已偵測到環境變數 {env_name}")
+            has_cred = bool(os.environ.get(cf.get("api_token_env", "CLOUDFLARE_API_TOKEN")))
+            if has_cred:
+                say("PASS", "已偵測到 Cloudflare API 憑證環境變數")
             else:
-                say("WARN", f"未偵測到環境變數 {env_name}（Cloudflare API 封鎖將無法執行）")
+                say("WARN", "未偵測到 Cloudflare API 憑證環境變數（Cloudflare API 封鎖將無法執行）")
