@@ -1,7 +1,7 @@
 """charter-shield 指令列。"""
 import argparse, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
-from . import VERSION, config, hardware, integrity, perfmon, proxy
+from . import VERSION, config, hardware, integrity, jitter, perfmon, priv_helper, proxy
 from .auditlog import AuditLog, LogError
 from .daemon import Paths
 from .util import CONFUSABLE_WARNING, has_confusable, safe_display
@@ -72,6 +72,10 @@ def cmd_status(a):
     if s.get("storm"):
         print("分散式攻擊模式：" + ", ".join(f"{k}({int(v - now)}s)" for k, v in s["storm"].items() if v > now) + "（unban <服務名> 可解除）")
     print("已鎖定帳號：" + (", ".join(s["locked"]) or "無"))
+    summ = s.get("pending_summary") or {}
+    if summ:
+        parts = [f"{k} x{v['requests']}" + (f"（合併 {v['total_events']} 筆）" if v["total_events"] > v["requests"] else "") for k, v in summ.items()]
+        print("待審摘要：" + "、".join(parts))
     print(f"待審（{len(s['pending'])}）")
     for p in s["pending"]:
         show_pending(p)
@@ -166,9 +170,9 @@ def cmd_doctor(a):
             if pam and cfg["shielding"]["storm"]["enabled"]:
                 pw = sshd_password_auth()
                 if pw is False:
-                    say("PASS", "sshd 未啟用密碼登入（PasswordAuthentication 與 KbdInteractiveAuthentication 皆為 no），分散式攻擊模式不會擋住金鑰登入")
+                    say("PASS", "sshd 僅允許金鑰登入（已關閉密碼登入）；分散式攻擊模式的密碼鎖定對金鑰登入不適用")
                 else:
-                    say("WARN", "分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台" + ("" if pw else "（無法確認 sshd 是否啟用密碼登入）"))
+                    say("WARN", "sshd 仍允許密碼登入，建議執行 charter-shield harden --ssh-keys-only（改為僅金鑰登入後，分散式攻擊模式的密碼鎖定即不適用）" + ("" if pw else "（無法確認 sshd 設定）"))
             if cfg["mode"] == "monitor":
                 say("WARN", "目前是監看模式，不會實際封鎖")
             if not any(os.path.exists(f) for f in cfg["sources"]["web_logs"]):
@@ -206,9 +210,12 @@ def cmd_doctor(a):
                 if s["egress"]:
                     on = subprocess.run(["systemctl", "is-enabled", "--quiet", "charter-shield-egress"]).returncode == 0
                     say("PASS" if on else "FAIL", "連外管制開機還原" + ("已啟用" if on else "未啟用"))
+                if cfg and cfg["hooks"].get("http_unix_socket"):
+                    up_u = "http_unix:" + cfg["hooks"]["http_unix_socket"] in s["sources"]
+                    say("PASS" if up_u else "FAIL", "auth_request Unix socket（SO_PEERCRED）：" + cfg["hooks"]["http_unix_socket"])
                 if cfg and cfg["hooks"]["http_listen"]:
                     up2 = "http:" + cfg["hooks"]["http_listen"] in s["sources"]
-                    say("PASS" if up2 else "FAIL", "auth_request 服務 " + cfg["hooks"]["http_listen"])
+                    say("WARN" if up2 else "FAIL", "舊版 TCP auth_request " + cfg["hooks"]["http_listen"] + " 仍啟用（本機其他帳號可呼叫，建議移轉至 Unix socket /run/charter-shield/auth.sock 後關閉 http_listen）")
                 if "attrib:lineage-only" in s["sources"]:
                     say("WARN", "fanotify 無法使用，檔案歸屬只能推測")
                 if "proc:poll" in s["sources"]:
@@ -217,6 +224,13 @@ def cmd_doctor(a):
                 say("FAIL", f"控制通道：{e}")
     if cfg:
         proxy.proxy_doctor(cfg, say)
+        jitter.jitter_doctor(cfg, P.state, say)
+        ps = cfg.get("privilege_split", {})
+        if ps.get("enabled"):
+            ok_p = os.path.exists(ps["helper_socket"])
+            say("PASS" if ok_p else "FAIL", "權限拆分輔助程序：" + ("已連線" if ok_p else "找不到 " + ps["helper_socket"]))
+        else:
+            say("WARN", "權限拆分未啟用（目前以單一 root 行程執行；可啟用 charter-shield-helper.service 拆分特權）")
     hardware_doctor(say)
     print(f"DOCTOR SUMMARY pass={c['PASS']} warn={c['WARN']} fail={c['FAIL']}")
     return 1 if c["FAIL"] else 0
@@ -375,6 +389,55 @@ def cmd_proxy_refresh(a):
     return 1
 
 
+
+def cmd_harden(a):
+    if not a.ssh_keys_only:
+        print("請指定強化項目，例如：charter-shield harden --ssh-keys-only", file=sys.stderr)
+        return 2
+    ok_k, msg_k = priv_helper.check_ssh_keys_prereq()
+    if not ok_k:
+        print("REFUSED " + msg_k, file=sys.stderr)
+        return 1
+    print("PASS " + msg_k)
+    if not a.skip_live_test:
+        # 確認本機 sshd 設定本身有效，且目前連線或金鑰認證可用
+        t = subprocess.run(["sshd", "-t"], capture_output=True, text=True, timeout=10)
+        if t.returncode != 0:
+            print("REFUSED sshd -t 失敗，拒絕變更：" + t.stderr.strip()[:200], file=sys.stderr)
+            return 1
+        print("PASS sshd -t 語法檢查通過")
+        j = subprocess.run(["journalctl", "-u", "ssh", "-u", "sshd", "--no-pager", "-o", "cat", "-g", "Accepted publickey"],
+                           capture_output=True, text=True, timeout=30)
+        hits = [l for l in j.stdout.splitlines() if "Accepted publickey" in l]
+        if not hits:
+            print("REFUSED 系統日誌中找不到成功的 SSH 金鑰登入紀錄（Accepted publickey），無法確認金鑰登入可用，拒絕關閉密碼登入", file=sys.stderr)
+            return 1
+        print(f"PASS 系統日誌中有 {len(hits)} 筆成功的金鑰登入紀錄")
+    return done(call(cmd="request", action="ssh_keys_only", target="sshd",
+                     reason="管理者請求關閉 SSH 密碼登入、改為僅金鑰登入（" + msg_k + "）"))
+
+
+def cmd_rotate_log(a):
+    try:
+        return done(call(cmd="rotate_log"))
+    except Exception:
+        log = AuditLog(P.state, create=True)
+        try:
+            dst = log.rotate()
+            print(f"已輪替至 {dst.name}" if dst else "目前紀錄為空，無須輪替")
+            return 0
+        finally:
+            log.close()
+
+
+def cmd_helper(a):
+    cfg = config.load(P.conf)
+    ps = cfg["privilege_split"]
+    srv = priv_helper.PrivHelperServer(ps["helper_socket"], cfg, ps["service_user"], ps["service_group"])
+    srv.serve()
+    return 0
+
+
 def cmd_egress_restore(a):
     """開機時在 daemon 之前，依紀錄還原連外管制。"""
     from .firewall import Egress
@@ -417,6 +480,9 @@ def main(argv=None):
     x = sub.add_parser("waive", help="豁免違規、恢復燈號"); x.add_argument("subject"); x.add_argument("which", help="all、bit1–bit6 或紀錄編號"); x.add_argument("--reason", required=True)
     sub.add_parser("egress-restore", help="開機還原連外管制")
     sub.add_parser("proxy-refresh", help="更新 Cloudflare IP 網段快取")
+    x = sub.add_parser("harden", help="系統強化（需經審批）"); x.add_argument("--ssh-keys-only", action="store_true", help="關閉 SSH 密碼登入（先確認管理者公鑰可用）"); x.add_argument("--skip-live-test", action="store_true")
+    sub.add_parser("rotate-log", help="輪替 HMAC 稽核紀錄（保留跨檔串鏈）")
+    sub.add_parser("helper", help="啟動最小特權輔助程序（priv.sock）")
     a = ap.parse_args(argv)
     if a.cmd == "egress-learn":
         if a.user:
@@ -434,7 +500,7 @@ def main(argv=None):
     if a.cmd == "request":
         return done(call(cmd="request", action=a.action, target=a.target, reason=a.reason))
     return {"status": cmd_status, "doctor": cmd_doctor, "verify-log": cmd_verify, "events": cmd_events,
-            "approve": cmd_approve, "hardware": cmd_hardware, "lights": cmd_lights, "egress-restore": cmd_egress_restore, "proxy-refresh": cmd_proxy_refresh, "report-login": cmd_hook}[a.cmd](a)
+            "approve": cmd_approve, "hardware": cmd_hardware, "lights": cmd_lights, "egress-restore": cmd_egress_restore, "proxy-refresh": cmd_proxy_refresh, "harden": cmd_harden, "rotate-log": cmd_rotate_log, "helper": cmd_helper, "report-login": cmd_hook}[a.cmd](a)
 
 
 if __name__ == "__main__":

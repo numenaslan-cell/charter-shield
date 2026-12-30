@@ -1,6 +1,6 @@
 """常駐程式：收集事件 → 偵測 → 閘門。單一執行緒處理，CLI 透過 root 專用 socket 下指令。"""
 import grp, json, os, queue, signal, socket, stat, struct, sys, threading, time
-from . import VERSION, attrib, collect, config, hardware, hooks, integrity, perfmon, proxy
+from . import VERSION, attrib, collect, config, hardware, hooks, integrity, jitter, perfmon, priv_helper, proxy
 from .auditlog import AuditLog, LogError
 from .detect import Detection, Detector, _norm_path
 from .util import cap, clean_str, read_private, write_all
@@ -56,11 +56,12 @@ class Daemon:
     def __init__(self, paths):
         self.paths = paths
         self.cfg = config.load(paths.conf)
-        self.log = AuditLog(paths.state)
+        self.log = AuditLog(paths.state, rotate_bytes=self.cfg["audit"]["rotate_bytes"], keep_files=self.cfg["audit"]["keep_files"])
         errs = integrity.check(pin=paths.pin)
         self.integrity = errs
         mode = "monitor" if errs else self.cfg["mode"]
-        self.det = Detector(self.cfg)
+        det_cfg, self.jitter_hash = jitter.apply_jitter(self.cfg, paths.state)
+        self.det = Detector(det_cfg)
         host = Host()
         self.uids = {host.uid(u): u for u in self.cfg["host"]["web_accounts"] if host.uid(u)}
         src = self.cfg["sources"]
@@ -172,10 +173,16 @@ class Daemon:
         else:
             self._serve(_listen(paths.hook, 0o600), self._hook_conn)     # PAM 掛勾以 root 連線
         self.active.append("hook:socket")
-        if self.cfg["hooks"]["http_listen"]:
-            hooks.serve(self.cfg["hooks"]["http_listen"], self._ask, dec["tarpit_max_concurrent"])
-            self.active.append("http:" + self.cfg["hooks"]["http_listen"])
+        hc_h = self.cfg["hooks"]
+        if hc_h.get("http_unix_socket"):
+            hooks.serve_unix(hc_h["http_unix_socket"], self._ask, dec["tarpit_max_concurrent"],
+                             group=hc_h.get("http_group", ""), allowed_uids=hc_h.get("allowed_uids", ()))
+            self.active.append("http_unix:" + hc_h["http_unix_socket"])
+        if hc_h["http_listen"]:
+            hooks.serve(hc_h["http_listen"], self._ask, dec["tarpit_max_concurrent"])
+            self.active.append("http:" + hc_h["http_listen"])
         self.log.write("started", version=VERSION, mode=mode, sources=self.active, integrity_errors=errs,
+                       jitter_enabled=bool(self.cfg["jitter"]["enabled"]), jitter_hash=self.jitter_hash,
                        constitution=integrity.sha(config.ROOT / "CONSTITUTION.md") if (config.ROOT / "CONSTITUTION.md").exists() else "",
                        config=integrity.sha(paths.conf))
 
@@ -307,7 +314,7 @@ class Daemon:
             return {"ok": True, "version": VERSION, "mode": g.mode, "uptime": int(time.time() - self.started),
                     "sources": self.active, "events": self.counts, "integrity_errors": self.integrity,
                     "storm": g.policy.storm, "learned": g_learned(self), "egress": {u: sorted(p["allow"]) for u, p in g.pol.items()}, "bans": g.bans, "login_holds": g.holds, "guarded_accounts": g.guards, "rate_limited": g.slows, "permanent": g.perms, "egress_cut": list(g.cuts),
-                    "locked": list(g.locks), "pending": list(g.pending.values()), "log_rows": len(self.log.rows())}
+                    "locked": list(g.locks), "pending": list(g.pending.values()), "pending_summary": g.pending_summary(), "jitter_hash": self.jitter_hash, "log_segments": len(self.log.segment_files()), "log_rows": len(self.log.rows())}
         if cmd == "approve":
             if self.integrity:
                 return {"ok": False, "msg": "規則文件或程式碼雜湊不符，拒絕審批"}
@@ -332,6 +339,9 @@ class Daemon:
             return g.waive(self._subj(req.get("subject", "")), str(req.get("which", "")), str(req.get("reason", "")), by)
         if cmd == "deny":
             return g.decide(req.get("id"), False, "", by)
+        if cmd == "rotate_log":
+            dst = self.log.rotate()
+            return {"ok": True, "msg": f"已輪替至 {dst.name}" if dst else "目前紀錄為空，無須輪替"}
         if cmd == "unban":
             return g.release(str(req.get("target", "")), by)
         if cmd == "request":

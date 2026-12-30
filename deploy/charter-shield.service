@@ -1,6 +1,6 @@
 [Unit]
 Description=Charter Shield host defense daemon
-After=network.target nftables.service systemd-journald.service
+After=network.target nftables.service systemd-journald.service charter-shield-helper.service
 
 [Service]
 Type=simple
@@ -12,9 +12,15 @@ RestartPreventExitStatus=78
 UMask=0077
 RuntimeDirectory=charter-shield
 RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 NoNewPrivileges=yes
+ProtectSystem=strict
 ProtectHome=read-only
 PrivateTmp=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/charter-shield /run/charter-shield -/etc/charter-shield -/etc/ssh/sshd_config.d -/etc/modprobe.d -/etc/systemd/system -/etc/dbus-1/system.d -/etc/shadow -/srv -/var/www
 
 [Install]
 WantedBy=multi-user.target

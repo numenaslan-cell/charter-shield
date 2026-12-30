@@ -39,7 +39,7 @@ def note(name, info): print(f"MEASURE {name} {json.dumps(info, ensure_ascii=Fals
 def app(p): return urllib.request.urlopen("http://127.0.0.1:8082" + p).read().decode()
 def reach(ip): return sim("ping", "--src", ip)["reachable"]
 def pend(action, target=None):
-    return next((p for p in st()["pending"] if p["action"] == action and (target is None or p["target"].split("@")[0] == str(target))), None)
+    return next((p for p in st()["pending"] if p["action"] == action and (target is None or p["target"].split("@")[0] == str(target) or str(target) in p.get("targets", []))), None)
 def approve(p): return cli("approve", p["id"], "--confirm", p["phrase"])
 def clear():
     for p in st()["pending"]: cli("deny", p["id"])
@@ -108,7 +108,9 @@ def main():
     ok("three typos only get a short hold", 0 < left <= 120, {"seconds_left": int(left)})
     case("ssh spray blocked", "ssh-spray", "198.51.100.103", "spray_single", "--n", 12, "--gap", 0.5)
     case("ssh brute force blocked", "ssh-brute", "198.51.100.104", "lockout_guard", "--n", 10, "--gap", 0.5)
-    case("port scan blocked", "scan", "198.51.100.105", "portscan", "--n", 60, "--gap", 0.05)
+    m = mark(); app("/reset")
+    r_ps = sim("scan", "--src", "198.51.100.105", "--n", 60, "--gap", 0.05)
+    ok("port scan rate-limited (no ban on unconfirmed SYN)", wait(lambda: dets(m, "portscan", "198.51.100.105")) and "198.51.100.105" in st()["rate_limited"] and "198.51.100.105" not in st()["bans"], r_ps)
     case("404 burst blocked", "dirscan", "198.51.100.106", "web_404", "--n", 80, "--gap", 0.1)
     case("probe paths blocked", "probe", "198.51.100.107", "web_probe", "--n", 12, "--gap", 0.3)
     m = mark()

@@ -39,8 +39,9 @@ class Nft:
         for v, t in (("4", "ipv4_addr"), ("6", "ipv6_addr")):
             el = [a for a in allow if _v(a) == v]
             L.append(f" set allow{v} {{ type {t}; flags interval; auto-merge;" + (f" elements = {{ {', '.join(el)} }};" if el else "") + " }")
-            L.append(f" set ban{v} {{ type {t}; flags timeout; }}")
-            L.append(f" set slow{v} {{ type {t}; flags timeout; }}")
+            bf = "interval,timeout" if v == "6" else "timeout"
+            L.append(f" set ban{v} {{ type {t}; flags {bf}; }}")
+            L.append(f" set slow{v} {{ type {t}; flags {bf}; }}")
             L.append(f" set meter{v} {{ type {t}; flags dynamic,timeout; timeout 60s; size 65535; }}")
             L.append(f" set sshm{v} {{ type {t}; flags dynamic,timeout; timeout 300s; size 65535; }}")
             L.append(f" set perm{v} {{ type {t}; flags interval; }}")
@@ -53,11 +54,12 @@ class Nft:
                 L.append(f"  {f} saddr @allow{v} accept")
                 L.append(f"  {f} saddr @perm{v} counter drop")
                 L.append(f"  {f} saddr @ban{v} counter drop")
-                L.append(f"  {f} saddr @slow{v} ct state new update @meter{v} {{ {f} saddr limit rate over {int(r['rate_limit_per_second'])}/second burst {int(r['rate_limit_burst'])} packets }} counter drop")
+                key_expr = f"{f} saddr & ffff:ffff:ffff:ffff::" if (v == "6" and int(r.get("ipv6_prefix", 64)) == 64) else f"{f} saddr"
+                L.append(f"  {f} saddr @slow{v} ct state new update @meter{v} {{ {key_expr} limit rate over {int(r['rate_limit_per_second'])}/second burst {int(r['rate_limit_burst'])} packets }} counter drop")
                 sm = self.cfg["shielding"]["ssh_meter"]
                 if sm["enabled"] and sm["ports"]:
                     ports = ", ".join(str(int(p)) for p in sm["ports"])
-                    L.append(f"  tcp dport {{ {ports} }} ct state new update @sshm{v} {{ {f} saddr limit rate over {int(sm['per_minute'])}/minute burst {int(sm['burst'])} packets }} counter drop")
+                    L.append(f"  tcp dport {{ {ports} }} ct state new update @sshm{v} {{ {key_expr} limit rate over {int(sm['per_minute'])}/minute burst {int(sm['burst'])} packets }} counter drop")
         L.append(" }")
         L.append(" chain output { type filter hook output priority -5; policy accept;")
         L.append('  oif "lo" accept')
@@ -88,10 +90,12 @@ class Nft:
             return False
 
     def ban(self, ip, secs):
-        self._add("ban" + _v(ip), f"{_ip(ip)} timeout {max(1, int(secs))}s")
+        addr = _net(ip) if "/" in str(ip) else _ip(ip)
+        self._add("ban" + _v(ip), f"{addr} timeout {max(1, int(secs))}s")
 
     def slow(self, ip, secs):
-        self._add("slow" + _v(ip), f"{_ip(ip)} timeout {max(1, int(secs))}s")
+        addr = _net(ip) if "/" in str(ip) else _ip(ip)
+        self._add("slow" + _v(ip), f"{addr} timeout {max(1, int(secs))}s")
 
     def perm(self, net):
         self._add("perm" + _v(net), _net(net))
@@ -99,7 +103,7 @@ class Nft:
     def remove(self, kind, x):
         if kind not in ("ban", "slow", "perm"):
             raise ValueError(kind)
-        return self._del(kind + _v(x), _net(x) if kind == "perm" else _ip(x))
+        return self._del(kind + _v(x), _net(x) if (kind == "perm" or "/" in str(x)) else _ip(x))
 
     def cut(self, uid):
         self._add("cut", str(int(uid)))

@@ -67,3 +67,21 @@
 - daemon 以 root 執行，沒有拆分權限。
 - 時鐘往前跳會讓處置提早到期。
 - 不支援 CDN 或反向代理後方。
+
+## v0.7.0 補完項目（2026-12-30）
+
+| 項目 | 原弱點 | v0.7.0 修正 | 測試 |
+|---|---|---|---|
+| (a) 本機掛勾身分 | 本機任何帳號皆可呼叫 `127.0.0.1:8899` 偽造來源 | 新增 Unix socket `/run/charter-shield/auth.sock` + `SO_PEERCRED` 驗證與 `deploy/nginx-shield-unix.conf`；舊 TCP 保留供移轉並由 doctor 警告 | test_v07、e2e_v07 |
+| (b) IPv6 輪換 | 偵測與封鎖以單一 IPv6 計，持有 `/64` 可輪換 | 預設改以 `/64`（可設定）彙總、封鎖與限速，nft `ban6`/`slow6` 改用 `flags interval,timeout;` | test_v07、e2e_v07 |
+| (c) 偽造 SYN 嫁禍 | 偽造來源 IP 的 SYN 掃描可害無辜者被暫時封鎖 | 未完成 TCP 握手／未進應用紀錄的純 SYN 來源只套用 `rate_limit`，不觸發 `temp_ban` | test_v07、e2e_v07、e2e |
+| (d) 權限拆分 | daemon 全程以 root 執行 | 新增最小特權輔助程序 `priv_helper.py`（`priv.sock` + `SO_PEERCRED` 白名單動作）與 `charter-shield.service` systemd 加固 | test_v07、e2e_v07 |
+| (e) 紀錄輪替 | 紀錄不輪替，全部載入記憶體 | 支援跨檔原子輪替（`log.NNNNNN.jsonl`）與跨檔 HMAC 串鏈驗證（`verify-log`、`rotate-log`） | test_v07、e2e_v07 |
+| (f) 門檻隨機偏移 | 公開預設門檻可被攻擊者貼著下方試探 | 每台安裝私密種子衍生 `±20%` 決定性偏移，只記錄與顯示雜湊指紋；測試可停用或固定種子 | test_v07、e2e_v07 |
+| (g) 僅金鑰 SSH | 密碼登入開啟時受分散式攻擊模式鎖定影響 | `doctor` 標記密碼登入；新增 `charter-shield harden --ssh-keys-only`（先查公鑰防鎖人、經審批、失敗回滾）；關閉密碼登入後 storm 密碼鎖定即不適用 | test_v07、e2e_v07 |
+| (h) 審批防淹沒 | 大量高風險事件可能淹沒審批者 | 同類待審自動合併計數與目標、每分鐘限流、保留 2 格管理者名額、`status` 顯示待審摘要 | test_v07、e2e_v07 |
+
+**概念來源註記（f、g、h）**：以上三項源於 2026-12-30 發起人陳嗣傑（Messiah D）主動發起之攻防討論——發起人提問：「依你的想法你覺的哪一個你覺得很容易突破的。你知道防禦的話也知道攻擊」（14:27），並核定加入：「你的想法呢？加？」（14:29）。原創概念與決策歸發起人所有，AI 僅協助實作。
+
+### systemd 可寫路徑
+`ProtectSystem=strict` 下，帳號鎖定原本呼叫 `usermod`。`usermod` 會在 `/etc` 建立以 PID 命名的鎖檔與 `shadow+` 暫存檔再 rename，因此只把 `/etc/shadow` 列進 `ReadWritePaths` 時鎖定會失敗。解法不是把整棵 `/etc` 開放給 root daemon，而是改為對既有 `/etc/shadow` 原地改寫到期欄位（同一 inode，不在 `/etc` 建立新檔）。daemon 的 `ReadWritePaths` 只包含狀態與執行目錄、`/etc/shadow`、sshd drop-in 目錄、modprobe.d、既有的 systemd 與 D-Bus drop-in 目錄，以及網站目錄。限制：原地改寫若在寫入中途當機，`/etc/shadow` 可能不完整；`usermod` 的 rename 較能避免這種情況。

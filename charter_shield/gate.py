@@ -5,7 +5,7 @@ from . import lights as L6
 from .config import AUTO_ACTIONS, HIGH_RISK, MAX_TEMP_BAN
 from .firewall import NullFirewall
 from .policy import Policy
-from .util import cap, confirm_matches, confirm_text, in_nets, norm_ip, safe_display, write_all
+from .util import cap, confirm_matches, confirm_text, in_nets, norm_ip, safe_display, write_all, subject_key
 
 _net = functools.lru_cache(maxsize=4096)(ipaddress.ip_network)
 MAX_QUARANTINE = 64 << 20
@@ -78,14 +78,66 @@ class Host:
                     return p[7]
         raise Refused("找不到帳號")
 
+    def _set_expiry(self, user, value):
+        """只改 /etc/shadow 既有檔案中該帳號的到期欄位，不在 /etc 建立暫存檔。
+
+        usermod 會在 /etc 建立 PID 鎖檔與 shadow+ 暫存檔再 rename，必須讓整個 /etc 目錄可寫。
+        為維持 ProtectSystem=strict 且不開放整棵 /etc，改為對既有 /etc/shadow 原地改寫（同一 inode）。
+        """
+        if not re.fullmatch(r"[a-z_][a-z0-9_.-]{0,31}", user or ""):
+            raise Refused("帳號名稱不合法")
+        if value != "" and not re.fullmatch(r"-?[0-9]{1,10}", str(value)):
+            raise Refused("到期日格式不合法")
+        import fcntl
+        fd = os.open("/etc/shadow", os.O_RDWR | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise Refused("/etc/shadow 不是一般檔案")
+            data = b""
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                data += chunk
+            lines = data.decode("utf-8", "surrogateescape").splitlines(keepends=True)
+            found = False
+            out = []
+            for line in lines:
+                raw = line[:-1] if line.endswith("\n") else line
+                nl = "\n" if line.endswith("\n") else ""
+                parts = raw.split(":")
+                if parts and parts[0] == user:
+                    if len(parts) < 8:
+                        raise Refused("shadow 欄位不足")
+                    parts[7] = str(value)
+                    out.append(":".join(parts) + nl)
+                    found = True
+                else:
+                    out.append(line)
+            if not found:
+                raise Refused("找不到帳號")
+            payload = "".join(out).encode("utf-8", "surrogateescape")
+            os.lseek(fd, 0, os.SEEK_SET)
+            written = 0
+            while written < len(payload):
+                written += os.write(fd, payload[written:])
+            if len(payload) < len(data):
+                os.ftruncate(fd, len(payload))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
     def lock(self, user):
         # 帳號到期（-e 1）連金鑰登入一起擋；單用 usermod -L 擋不住金鑰
-        subprocess.run(["usermod", "-e", "1", "--", user], check=True, capture_output=True, timeout=30)
+        self._set_expiry(user, "1")
 
     def unlock(self, user, prev):
         if prev and not re.fullmatch(r"-?[0-9]{1,10}", prev):
             raise Refused("到期日格式不合法")
-        subprocess.run(["usermod", "-e", prev if prev else "-1", "--", user], check=True, capture_output=True, timeout=30)
+        # usermod -e -1 會清掉到期日；原地改寫以空欄位表示相同意思
+        self._set_expiry(user, "" if (not prev or prev == "-1") else prev)
 
     def kill_sessions(self, ip):
         """只結束來自該來源、已登入的 sshd 連線程序。"""
@@ -224,6 +276,7 @@ class Gate:
         self.devices = {}        # dev hash -> user
         self.basis = {}          # (src,item) -> basis
         self.recent = deque()
+        self.req_recent = deque()
         self.open = {}           # 已批准但還沒有結果的請求
         self.proxy = proxy
         self.cf_api = cf_api
@@ -272,6 +325,11 @@ class Gate:
             self.revoked.append({"src": d["target"], "accounts": d.get("accounts", []), "at": d["at"]})
         elif e == "requested":
             self.pending[d["id"]] = dict(d)
+        elif e == "coalesced":
+            p = self.pending.get(d["id"])
+            if p is not None:
+                p["count"] = d.get("count", p.get("count", 1) + 1)
+                p["targets"] = list(d.get("targets", p.get("targets", [p["target"]])))
         elif e in ("approved", "denied", "expired"):
             self.pending.pop(d["id"], None)
             if e == "approved":
@@ -346,6 +404,9 @@ class Gate:
     def _shielded(self, ip):
         if isinstance(ip, str) and ip.startswith(("proc:", "local:")):
             return False       # 硬體防線的本機程序主體，不是位址
+        if "/" in str(ip):
+            net = ipaddress.ip_network(ip, strict=False)
+            return self._overlaps(net) or net.is_loopback or net.is_unspecified or net.is_multicast
         a = ipaddress.ip_address(ip)
         return in_nets(ip, self.allow) or a.is_loopback or a.is_unspecified or a.is_multicast or ip in self.local
 
@@ -356,17 +417,48 @@ class Gate:
     def check(self, action, target):
         """回傳正規化後的目標；不安全就丟 Refused。提出時與批准時各查一次。"""
         try:
+            if action == "ssh_keys_only":
+                if str(target) != "sshd":
+                    raise Refused("ssh_keys_only 的目標只能是 sshd")
+                return "sshd"
             if action in ("temp_ban", "rate_limit", "perm_ban", "hold"):
-                if action == "perm_ban" and "/" in str(target):
-                    n1 = ipaddress.ip_network(target)
-                    if n1.num_addresses != 1:
-                        raise Refused("永久封鎖只接受單一 IP")
-                    target = str(n1.network_address)
-                ip = norm_ip(target)
+                v6p = int(self.r.get("ipv6_prefix", 64))
+                if "/" in str(target):
+                    n1 = ipaddress.ip_network(str(target), strict=False)
+                    if "%" in str(target) or (n1.version == 6 and n1.network_address.ipv4_mapped):
+                        raise Refused("不接受帶介面範圍或映射位址")
+                    if n1.version == 4:
+                        if n1.num_addresses != 1:
+                            raise Refused("封鎖單一 IPv4 不接受網段，請使用 block_subnet")
+                        ip = norm_ip(str(n1.network_address))
+                    else:
+                        if n1.prefixlen < min(v6p, self.r["min_subnet_prefix_v6"]):
+                            raise Refused(f"IPv6 網段過大（最小 /{min(v6p, self.r['min_subnet_prefix_v6'])}）")
+                        if self._overlaps(n1):
+                            raise Refused("目標在管理者白名單內，或是本機位址")
+                        if self.proxy and self.proxy.enabled and self.proxy.overlaps_trusted(n1):
+                            raise Refused("目標屬於受信任代理或 CDN 網段，禁止於防火牆封鎖")
+                        if action == "perm_ban":
+                            if any(_net(o) != n1 and _net(o).version == n1.version and _net(o).overlaps(n1) for o in self.perms):
+                                raise Refused("已被永久封鎖的網段涵蓋")
+                        return str(n1)
+                else:
+                    ip = norm_ip(target)
                 if self._shielded(ip):
                     raise Refused("目標在管理者白名單內，或是本機位址")
                 if self.proxy and self.proxy.enabled and self.proxy.is_trusted(ip):
                     raise Refused("目標屬於受信任代理或 CDN 網段，禁止於防火牆封鎖")
+                addr = ipaddress.ip_address(ip)
+                if addr.version == 6 and 16 <= v6p < 128:
+                    net6 = ipaddress.ip_network(f"{ip}/{v6p}", strict=False)
+                    if self._overlaps(net6):
+                        raise Refused("目標網段涵蓋管理者白名單或本機位址")
+                    if self.proxy and self.proxy.enabled and self.proxy.overlaps_trusted(net6):
+                        raise Refused("目標網段涵蓋受信任代理或 CDN 網段")
+                    if action == "perm_ban":
+                        if any(_net(o) != net6 and _net(o).version == net6.version and _net(o).overlaps(net6) for o in self.perms):
+                            raise Refused("已被永久封鎖的網段涵蓋")
+                    return str(net6)
                 if action == "perm_ban":
                     one = ipaddress.ip_network(ip)
                     if any(_net(o) != one and _net(o).version == one.version and _net(o).overlaps(one) for o in self.perms):
@@ -657,7 +749,7 @@ class Gate:
         except Refused as e:
             self._w("refused", action=action, target=str(ip), ref=ref, reason=str(e))
             return False
-        if self.bans.get(ip, 0) > now or str(ipaddress.ip_network(ip)) in self.perms:
+        if self.bans.get(ip, 0) > now or str(ipaddress.ip_network(ip, strict=False)) in self.perms:
             return False
         if action == "rate_limit" and self.slows.get(ip, 0) > now:
             return False
@@ -719,6 +811,28 @@ class Gate:
         return True
 
     # ---------- 審批 ----------
+    def _target_type(self, action, t):
+        if action in ("perm_ban", "block_subnet", "purge"):
+            return "ip6" if ":" in t else "ip4"
+        if action in ("lock_account", "cut_egress", "egress_on", "egress_off", "egress_enable"):
+            return "account"
+        if action == "kill_process":
+            return "proc"
+        return action
+
+    def pending_summary(self):
+        """回傳待審佇列彙總，避免大量同類請求淹沒審批者。"""
+        by_act = {}
+        for p in self.pending.values():
+            a = p["action"]
+            e = by_act.setdefault(a, {"requests": 0, "total_events": 0, "targets": []})
+            e["requests"] += 1
+            e["total_events"] += int(p.get("count", 1))
+            for x in p.get("targets", [p["target"]]):
+                if x not in e["targets"] and len(e["targets"]) < 20:
+                    e["targets"].append(x)
+        return by_act
+
     def request(self, action, target, reason, ref=None, evidence=None, by="detector"):
         if action not in HIGH_RISK:
             raise Refused("不是需要審批的動作")
@@ -729,9 +843,32 @@ class Gate:
             return None
         if t in self.perms or (action == "cut_egress" and t in self.cuts) or (action == "lock_account" and t in self.locks):
             return None
+        now = self.clock()
         for p in self.pending.values():
-            if p["action"] == action and p["target"] == t:
+            if p["action"] == action and (p["target"] == t or t in p.get("targets", ())):
                 return p["id"]
+        # 審批防淹沒：偵測器在視窗內提出同類型動作時合併計數，避免待審佇列被塞爆
+        if by == "detector":
+            while self.req_recent and not now - 60 <= self.req_recent[0] <= now:
+                self.req_recent.popleft()
+            max_rpm = int(self.r.get("max_pending_requests_per_minute", 20))
+            if len(self.req_recent) >= max_rpm:
+                self._w("refused", action=action, target=t, ref=ref, reason="待審請求超過每分鐘上限，已限流")
+                return None
+            coal_win = int(self.r.get("approval_coalesce_seconds", 300))
+            ttype = self._target_type(action, t)
+            if coal_win > 0 and action in ("perm_ban", "block_subnet"):
+                for rid, p in self.pending.items():
+                    if p.get("by") == "detector" and p["action"] == action and p.get("target_type") == ttype:
+                        created = p.get("created_at", p["expires"] - self.r["approval_timeout_seconds"])
+                        if abs(now - created) <= coal_win:
+                            targets = list(p.get("targets", [p["target"]]))
+                            if t not in targets and len(targets) < 50:
+                                targets.append(t)
+                            cnt = int(p.get("count", 1)) + 1
+                            self._w("coalesced", id=rid, action=action, target=t, count=cnt, targets=targets, ref=ref)
+                            self.req_recent.append(now)
+                            return rid
         # 保留 2 個名額給管理者手動提出，避免攻擊者塞滿佇列
         room = self.r["max_pending"] - (2 if by == "detector" and self.r["max_pending"] >= 10 else 0)
         if len(self.pending) >= room:
@@ -739,8 +876,13 @@ class Gate:
             return None
         rid = secrets.token_hex(3)
         shown = t.split("@")[0] if action == "kill_process" else t
-        self._w("requested", id=rid, action=action, target=t, reason=safe_display(reason), ref=ref, by=by,
-                evidence=evidence or {}, phrase=confirm_text(f"批准 {rid} {shown}"), expires=self.clock() + self.r["approval_timeout_seconds"])
+        if by == "detector":
+            self.req_recent.append(now)
+        self._w("requested", id=rid, action=action, target=t, targets=[t], count=1,
+                target_type=self._target_type(action, t), created_at=now,
+                reason=safe_display(reason), ref=ref, by=by,
+                evidence=evidence or {}, phrase=confirm_text(f"批准 {rid} {shown}"),
+                expires=now + self.r["approval_timeout_seconds"])
         return rid
 
     def expire(self):
@@ -784,7 +926,18 @@ class Gate:
             self.check(a, t)
             live = self.mode == "enforce"
             if a in ("perm_ban", "block_subnet"):
-                self.fw.perm(t)
+                for tgt in p.get("targets", [t]):
+                    try:
+                        nt = self.check(a, tgt)
+                        self.fw.perm(nt)
+                    except Refused:
+                        pass
+            elif a == "ssh_keys_only":
+                from . import priv_helper
+                ok_k, msg_k = priv_helper.apply_ssh_keys_only()
+                if not ok_k:
+                    raise RuntimeError(msg_k)
+                extra["detail"] = msg_k
             elif a == "cut_egress":
                 extra["uid"] = self.host.uid(t); self.fw.cut(extra["uid"])
             elif a.startswith("egress_"):
@@ -850,6 +1003,10 @@ class Gate:
             target = norm_ip(target)
         except ValueError:
             pass
+        if ":" in target and "/" not in target and not any(target in m for m in (self.holds, self.bans, self.slows)):
+            sk = subject_key(target, int(self.r.get("ipv6_prefix", 64)))
+            if any(sk in m for m in (self.holds, self.bans, self.slows)):
+                target = sk
         extra = self.policy.forget(target)
         if "storm" in extra:
             self._w("released", target=target, what=extra, mode=self.mode, by=by)
@@ -880,8 +1037,8 @@ class Gate:
                 found = True
             else:
                 found = False
-            key = str(net.network_address)
-            if net.num_addresses == 1:
+            key = str(net.network_address) if net.num_addresses == 1 else str(net)
+            if net.num_addresses == 1 or net.version == 6:
                 for m, k in ((self.bans, "ban"), (self.slows, "slow")):
                     if key in m:
                         self.fw.remove(k, key); done.append(k)

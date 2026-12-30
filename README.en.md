@@ -88,10 +88,13 @@ The config file holds overrides only; see `config/default.json`. Remove with `su
 
 ## Limits
 
+- **v0.7.0 hardening & migration**: migrate nginx `auth_request` from `127.0.0.1:8899` to the `SO_PEERCRED`-checked Unix socket (`/run/charter-shield/auth.sock`, see `deploy/nginx-shield-unix.conf`) and set `hooks.http_listen` to `""`. IPv6 sources are aggregated and banned by `/64` by default. Unconfirmed SYN-only scans are rate-limited only (never banned) to prevent spoofed-SYN framing. Cross-file HMAC log rotation, per-install threshold jitter (`jitter.enabled`), approval-flood coalescing/rate-limiting, privilege-split helper (`charter-shield helper`), and opt-in `charter-shield harden --ssh-keys-only` are included (when SSH password auth is disabled, storm mode's password lockout is moot).
+
 - Sites behind a CDN or reverse proxy are supported when `proxy.enabled` is turned on with explicit `trusted_proxies` or `proxy.cloudflare.enabled` (see `deploy/nginx-proxy-realip.conf` and `deploy/nginx-shield-proxy.conf`). Enforcement happens at the nginx `auth_request` hook layer (and optionally via the Cloudflare API, off by default, token read from env var only, tested against a local mock only); proxy IPs are never nft-banned. Direct TCP sources (SSH, port scans) still use the peer IP.
 - Lights do not expire by default; false positives need a manual `waive`.
 - Attackers can keep storm mode active and block password logins from new locations. Keep key-based or console access.
-- IPv6 detection and bans are per address. Spoofed SYNs can get a third party temporarily banned.
+- IPv6 detection and bans default to the `/64` prefix, so other addresses in the same `/64` are affected together. SYN-only scans that never complete a TCP handshake and never appear in an application log are rate-limited, not banned; a source that completed a handshake can still be banned.
+- Privilege split is off by default, so the daemon still runs as one root process. Under `ProtectSystem=strict`, `ReadWritePaths` does not include all of `/etc`. Account lock rewrites the expiry field of the existing `/etc/shadow` in place; a crash during that write can leave the file incomplete. `audit.keep_files` is stored, but rotated log files are not deleted automatically, so the HMAC chain stays verifiable. Jitter is off by default.
 - Signatures can be evaded and attacks below thresholds go unseen.
 - Root can disable the daemon or rewrite the log.
 - Tested on Debian 13 only.

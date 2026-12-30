@@ -144,3 +144,34 @@ def norm_ip(s):
 def in_nets(ip, nets):
     a = ipaddress.ip_address(ip)
     return any(a.version == n.version and a in n for n in nets)
+
+
+def subject_key(ip, v6_prefix=64):
+    """依設定將 IPv6 來源正規化為 /v6_prefix 網段；IPv4 維持單一位址。"""
+    s = str(ip).strip()
+    if "%" in s:
+        raise ValueError("不接受帶介面範圍的位址")
+    if "/" in s:
+        net = ipaddress.ip_network(s, strict=False)
+        if net.version == 6 and net.network_address.ipv4_mapped:
+            return str(net.network_address.ipv4_mapped)
+        return str(net)
+    addr = ipaddress.ip_address(s)
+    if addr.version == 6 and addr.ipv4_mapped:
+        addr = addr.ipv4_mapped
+    if addr.version == 6 and 16 <= int(v6_prefix) < 128:
+        return str(ipaddress.ip_network(f"{addr}/{int(v6_prefix)}", strict=False))
+    return str(addr)
+
+
+def ip_matches(ip, target):
+    """比對單一 IP 是否等於 target 或落在 target 網段內。"""
+    try:
+        a = ipaddress.ip_address(norm_ip(ip))
+        if "/" in str(target):
+            net = ipaddress.ip_network(target, strict=False)
+            return a.version == net.version and a in net
+        b = ipaddress.ip_address(norm_ip(target))
+        return a == b
+    except ValueError:
+        return False

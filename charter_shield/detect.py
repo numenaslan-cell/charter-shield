@@ -4,7 +4,7 @@ import functools, ipaddress, math, os, posixpath, re, statistics
 from collections import OrderedDict, defaultdict, deque
 from urllib.parse import unquote
 from . import signatures as sig
-from .util import cap, in_nets, norm_ip
+from .util import cap, in_nets, norm_ip, subject_key
 
 MAX_TRACKED = 20000      # 每張依來源或帳號分的表最多記幾筆
 MAX_ALL = 50000          # 全域失敗事件上限
@@ -41,6 +41,8 @@ def _norm_path(p):
 
 @functools.lru_cache(maxsize=65536)
 def subnet_of(ip):
+    if "/" in str(ip):
+        return str(ipaddress.ip_network(ip, strict=False))
     a = ipaddress.ip_address(ip)
     return str(ipaddress.ip_network(f"{ip}/{24 if a.version == 4 else 64}", strict=False))
 
@@ -67,6 +69,9 @@ class Detector:
     def __init__(self, cfg):
         self.r = cfg["rules"]
         self.cool = cfg["response"]["cooldown_seconds"]
+        self.v6_prefix = int(cfg["response"].get("ipv6_prefix", 64))
+        self.ban_requires_handshake = bool(cfg["response"].get("ban_requires_handshake", True))
+        self.confirmed = {}                    # src -> last_ts of completed handshake / app log
         self.allow = [ipaddress.ip_network(n, strict=False) for n in cfg["admin_allowlist"]]
         self.out_allow = [ipaddress.ip_network(n, strict=False) for n in self.r["web_outbound"]["allow"]]
         self.fired = {}
@@ -152,6 +157,17 @@ class Detector:
         self._count(out, "no_backoff", ts, src, "被擋下後仍在 {w} 秒內重試 {n} 次", {})
         return out
 
+    def _src(self, ip):
+        return subject_key(ip, self.v6_prefix)
+
+    def _confirm(self, src, ts):
+        self.confirmed[src] = ts
+        if len(self.confirmed) > MAX_TRACKED:
+            cap(self.confirmed, MAX_TRACKED)
+
+    def is_confirmed(self, src):
+        return src in self.confirmed
+
     def _on(self, name):
         return self.r[name]["enabled"]
 
@@ -212,6 +228,8 @@ class Detector:
         out = []
         if in_nets(src, self.allow):
             return out
+        src = self._src(src)
+        self._confirm(src, ts)
         user = user[:128]
         self.bound()
         sa = self.r["success_after_attack"]
@@ -367,6 +385,7 @@ class Detector:
     def syn(self, ts, src, dport):
         if in_nets(src, self.allow):
             return []
+        src = self._src(src)
         out = []
         self.bound()
         c, s = self.r["portscan"], self.r["slow_portscan"]
@@ -384,12 +403,19 @@ class Detector:
         if s["enabled"] and n >= s["min_ports"] and not out:
             self._emit(out, "slow_portscan", src, f"慢速連接埠掃描：{s['window']} 秒內碰了 {n} 個不同的埠（門檻 {s['min_ports']}）",
                        {"ports": n}, ts, src)
+        if self.ban_requires_handshake and not self.is_confirmed(src):
+            for d in out:
+                if d.get("action") == "temp_ban":
+                    d["action"] = "rate_limit"
+                    d["evidence"]["handshake_confirmed"] = False
         return out
 
     # ---------- 網頁 ----------
     def web(self, ts, src, path, status, precise=False, ua=""):
         if in_nets(src, self.allow):
             return []
+        src = self._src(src)
+        self._confirm(src, ts)
         out = []
         self.bound()
         low = unquote(unquote(path[:2000])).lower() if "%" in path else path[:2000].lower()
