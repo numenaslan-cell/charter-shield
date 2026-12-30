@@ -7,7 +7,8 @@ from .util import read_private, strict_json
 ROOT = Path(__file__).resolve().parent.parent
 AUTO_ACTIONS = ("log", "rate_limit", "temp_ban", "hold", "guard_account")
 HIGH_RISK = ("perm_ban", "block_subnet", "kill_process", "lock_account", "cut_egress",
-             "purge", "egress_on", "egress_enable", "egress_off", "egress_allow", "egress_deny")
+             "purge", "egress_on", "egress_enable", "egress_off", "egress_allow", "egress_deny",
+             "review_hardware")
 MAX_TEMP_BAN = 86400
 HOST_RULES = ("web_spawn", "reverse_shell", "web_outbound", "tunnel", "webshell_file")
 # 每條規則能提出哪些高風險動作（取決於它手上有什麼目標）
@@ -138,6 +139,14 @@ def validate(cfg):
     for p in cfg["host"]["web_roots"]:
         if not p.startswith("/") or os.path.normpath(p) == "/" or ".." in p.split("/"):
             raise ConfigError(f"不合法的網站目錄：{p}")
+    for p in cfg["hardware"]["boot_paths"]:
+        if not re.fullmatch(r"/[\w./-]{1,200}", p) or ".." in p.split("/"):
+            raise ConfigError(f"hardware.boot_paths 路徑不合法：{p}")
+    pm = cfg["hardware"]["perfmon"]
+    if pm["min_miss_ratio"] > 1:
+        raise ConfigError("hardware.perfmon.min_miss_ratio 必須在 0 與 1 之間")
+    if pm["samples"] < 1 or pm["max_processes"] > 4096:
+        raise ConfigError("hardware.perfmon.samples 至少 1，max_processes 最多 4096")
     if cfg["rules"]["tempo_sustained"]["window"] < 10:
         raise ConfigError("tempo_sustained.window 至少 10 秒")
     return cfg

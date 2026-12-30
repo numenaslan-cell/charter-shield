@@ -476,5 +476,26 @@
       "device_exempt": true,
       "hook_only": false
     }
+  },
+  "hardware": {
+    "enabled": true,
+    "poll_seconds": 5,
+    "edac_window_seconds": 300,
+    "edac_spike_threshold": 8,
+    "boot_paths": [
+      "/etc/default/grub",
+      "/etc/default/grub.d",
+      "/boot/grub/grub.cfg",
+      "/boot/grub2/grub.cfg",
+      "/etc/kernel/cmdline"
+    ],
+    "perfmon": {
+      "enabled": false,
+      "interval_seconds": 5,
+      "min_misses_per_sec": 1000000,
+      "min_miss_ratio": 0.8,
+      "samples": 3,
+      "max_processes": 256
+    }
   }
 }

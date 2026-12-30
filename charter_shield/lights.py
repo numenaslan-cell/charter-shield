@@ -22,6 +22,7 @@ RULE_BITS = {
 }
 ONCE = {"tempo_regular", "tempo_sustained"}     # 啟發式規則對同一來源只記一次
 PRIORITY = (4, 1, 6, 2, 5, 3)
+RULE_BITS["hardware_tamper"] = 4      # 硬體防線：不屬於設定檔中的偵測規則
 
 
 def clear(v, i):

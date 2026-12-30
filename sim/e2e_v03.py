@@ -53,6 +53,7 @@ def start(tarpit=False, fail="open"):
 def fresh():
     sh("systemctl", "stop", "charter-shield")
     sh("nft", "delete", "table", "inet", "charter_shield")
+    sh("nft", "delete", "table", "inet", "charter_shield_egress")   # e2e_v04 結束時刻意保留連外管制給重開機測試
     for d in ("/etc/charter-shield", "/var/lib/charter-shield"):
         if os.path.exists(d): os.rename(d, f"{d}.old-{time.time_ns()}")
 

@@ -53,7 +53,7 @@ class V3(unittest.TestCase):
         self.assertEqual(L.clear(63, 1), 62); self.assertEqual(L.clear(63, 6), 31)
         self.assertEqual(L.MASKS, {"web": 8, "login": 9, "admin": 40})
         self.assertEqual((L.codon(63), L.translate(63), L.codon(0), L.translate(0)), ("AAA", "K", "TTT", "F"))
-        self.assertTrue(set(L.RULE_BITS) <= set(self.cfg["rules"]))
+        self.assertTrue(set(L.RULE_BITS) - {"hardware_tamper"} <= set(self.cfg["rules"]))   # hardware_tamper 由硬體防線直接產生
         self.assertIn("APPENDIX-6BIT.md", integrity.bound_files())
         self.assertIn("陳嗣傑", (config.ROOT / "APPENDIX-6BIT.md").read_text())
 

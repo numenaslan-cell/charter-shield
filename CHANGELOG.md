@@ -1,5 +1,15 @@
 # 變更紀錄
 
+## 0.5.0（2026-12-30）
+- 硬體防線：doctor 檢查核心 lockdown、msr 模組封鎖與載入狀態、`/dev/cpu/*/msr`、CPU 廠牌與微碼、EDAC 修正錯誤計數；新增 `charter-shield hardware [--harden]`。
+- ECC 修正錯誤暴增時寫入 `hardware_alert`；沒有 EDAC 時回報無法偵測。
+- 載入 msr、開啟 `/dev/cpu/*/msr`、修改開機設定時，提出新的審批動作 `review_hardware`，並熄滅歸屬主體的附則位 4。
+- `hardware --harden --lockdown` 可選擇在 grub 開機參數加入 lockdown=integrity（預設不做）；doctor 提示這個選項。
+- doctor：sshd 未啟用密碼登入時，分散式攻擊模式的提醒改為 PASS；fail-open 警告附上改為 closed 的方法。
+- 選用的「可疑程序」監看（預設關閉）：以 perf 硬體計數器觀察每個程序的快取未命中，持續偏高時只寫入 `hardware_warn`，不扣燈號、不處置；沒有 PMU 時回報無法偵測。未在真實硬體上實測。
+- 中英文 README 加上 CI 徽章，並新增硬體與 root 權限前提的限制說明。
+- CONSTITUTION.md 新增第十六條草案。
+
 ## 0.4.1（2026-12-30）
 - 首次公開。指令、套件、路徑、服務與 nft 表改名為 charter-shield／charter_shield；`agent-shield` 保留為指令別名。舊版需先移除。
 - 依程式審查強化權限、解析、隔離、審批顯示、PAM、資源上限、時鐘與復原，並改善效能。詳見 REVIEW.md。

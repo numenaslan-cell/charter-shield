@@ -1,4 +1,6 @@
-# Charter Shield (憲盾) v0.4.1
+# Charter Shield (憲盾) v0.5.0
+
+[![CI](https://github.com/numenaslan-cell/charter-shield/actions/workflows/ci.yml/badge.svg)](https://github.com/numenaslan-cell/charter-shield/actions/workflows/ci.yml)
 
 [繁體中文](README.md)
 
@@ -72,6 +74,18 @@ The config file holds overrides only; see `config/default.json`. Remove with `su
 - Optional default-deny egress for web accounts, with a learning mode.
 - Decoy paths, accounts and credentials.
 
+## Hardware checks (0.5)
+
+- `doctor` reports kernel lockdown, whether the msr module is blacklisted in modprobe.d, whether msr is loaded or built in, whether `/dev/cpu/*/msr` exists, CPU vendor and microcode revision, whether the Plundervolt (INTEL-SA-00289) mitigation can be confirmed, and whether EDAC corrected-error counters are readable. When information is missing it says "cannot determine" or "cannot detect".
+- `charter-shield hardware --harden` writes `/etc/modprobe.d/charter-shield-msr.conf` so msr is not loaded from the next boot. It does not overwrite existing files. By default it does not change boot settings; with `--lockdown` it also writes `/etc/default/grub.d/zz-charter-shield-lockdown.cfg` and runs `update-grub`, enabling lockdown=integrity after reboot. That boot-setting change is logged by the hardware checks and raises an approval request. The blacklist has no effect when msr is built into the kernel.
+- The Plundervolt mitigation is a BIOS lock of the voltage interface at boot, and Linux offers no way to confirm it without reading MSRs. It is reported as "cannot determine" even on bare-metal Intel hosts, and likewise inside VMs, where the visible microcode comes from the host.
+- When ECC corrected errors rise by `hardware.edac_spike_threshold` within `hardware.edac_window_seconds`, a `hardware_alert` entry is written to the HMAC log.
+- Loading the msr module, opening `/dev/cpu/*/msr`, or changing boot settings (`/etc/default/grub`, `/etc/default/grub.d`, `/boot/grub/grub.cfg`, `/boot/grub2/grub.cfg`, `/etc/kernel/cmdline`) creates a `review_hardware` approval request (approving only records acknowledgement and changes nothing) and turns off appendix bit 4 for the attributed subject. The subject is the source IP of the SSH session that owns the process, otherwise `proc:PID@start`, or `local:unknown` when no process was recorded.
+- Boot-setting changes are watched with fanotify, which records the writing process. On the tested Debian 13 kernel, fanotify delivered no open events for character devices such as `/dev/cpu/*/msr`, so `/proc/*/fd` is scanned every `hardware.poll_seconds` seconds for processes holding an MSR device open; opens shorter than the polling interval can be missed. msr module loads are detected from process exec events and `/sys/module/msr`; `modprobe -r` (unload) does not count. When no process is seen, the subject is `local:unknown`.
+- SSH sessions from allowlisted admin or local addresses do not lower that address's lights; the event is recorded on the process instead, so admins are not locked out. Legitimate system updates also change boot settings and need human judgment.
+- Optional "suspect process" monitor (off by default, `hardware.perfmon.enabled`): reads per-process hardware cache-miss and cache-reference counters through `perf_event_open`. When `samples` consecutive samples exceed both `min_misses_per_sec` and `min_miss_ratio`, it writes a `hardware_warn` entry to the HMAC log. It only records a warning: no light is lowered, no approval is requested and nothing is done automatically. Without a PMU (common in VMs and cloud hosts) it writes `hardware_warn` saying "cannot detect" at startup, and `doctor` reports the same.
+- Limits of the suspect-process monitor: cache misses alone flag legitimate memory-heavy workloads; raising the thresholds reduces false positives but misses slower attacks. Attacks that hammer a single location can evade counter-based detection (see FlipShield, DRAMSec 2026; ANVIL, ASPLOS 2016). The default thresholds are not calibrated. This feature has only been unit-tested with fake counter data and has **not been tested on real hardware**.
+
 ## Limits
 
 - Not supported behind a CDN or reverse proxy.
@@ -81,6 +95,16 @@ The config file holds overrides only; see `config/default.json`. Remove with `su
 - Signatures can be evaded and attacks below thresholds go unseen.
 - Root can disable the daemon or rewrite the log.
 - Tested on Debian 13 only.
+
+### Hardware and root-privilege assumptions
+
+Like Messiahs, Charter Shield assumes the hardware and operating system of the host are trustworthy.
+
+- Physical access: someone who can take the machine, open it and modify hardware cannot be stopped by software. The 2022 Black Hat research on Starlink user terminals ([KULeuven-COSIC/Starlink-FI](https://github.com/KULeuven-COSIC/Starlink-FI)) soldered a chip onto a terminal the researchers owned and used a voltage fault to bypass secure boot. That requires physical access and cannot be done remotely.
+- Hardware design flaws: problems burned into silicon that updates cannot fix are out of reach of software.
+- Software voltage control (Plundervolt, CLKSCREW): requires root or kernel access. The hardware checks can only inspect and raise the bar for this path (lockdown, blacklisting the msr module, detecting opens of `/dev/cpu/*/msr`); they cannot guarantee stopping someone who already has root.
+- Rowhammer: may be triggered without root. ECC memory in servers corrects most single-bit flips. Charter Shield can alert on spikes of corrected errors only when EDAC counters exist; otherwise it reports "cannot detect".
+- Someone who already has root can stop these checks and alter modprobe settings or the log. The hardware checks raise the bar and leave records; they are not a hardware root of trust.
 
 ## Tests
 

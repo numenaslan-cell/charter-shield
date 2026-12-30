@@ -327,6 +327,8 @@ class Gate:
 
     # ---------- 安全檢查 ----------
     def _shielded(self, ip):
+        if isinstance(ip, str) and ip.startswith(("proc:", "local:")):
+            return False       # 硬體防線的本機程序主體，不是位址
         a = ipaddress.ip_address(ip)
         return in_nets(ip, self.allow) or a.is_loopback or a.is_unspecified or a.is_multicast or ip in self.local
 
@@ -376,6 +378,10 @@ class Gate:
                 if self.host.comm(pid) in PROTECTED_PROCS:
                     raise Refused("受保護的系統程序")
                 return f"{pid}@{start}"
+            if action == "review_hardware":
+                if not re.fullmatch(r"[\w./:@+-]{1,200}", str(target)):
+                    raise Refused("目標格式不合法")
+                return str(target)
             if action == "purge":
                 ip = norm_ip(target)
                 if self._shielded(ip):
@@ -757,6 +763,8 @@ class Gate:
                 extra.update(self._purge(t, p.get("evidence") or {}))
             elif a == "kill_process" and live:
                 pid, start = map(int, t.split("@")); self.host.kill(pid, start)
+            elif a == "review_hardware":
+                extra["acknowledged"] = True      # 只表示管理者已知悉，不變更系統
             elif a == "lock_account" and live:
                 extra["prev_expiry"] = self.host.expiry(t); self.host.lock(t)
         except Exception as e:

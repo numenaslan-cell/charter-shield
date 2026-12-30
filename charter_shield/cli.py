@@ -1,7 +1,7 @@
 """charter-shield 指令列。"""
 import argparse, json, os, shutil, socket, subprocess, sys, time
 from pathlib import Path
-from . import VERSION, config, integrity
+from . import VERSION, config, hardware, integrity, perfmon
 from .auditlog import AuditLog, LogError
 from .daemon import Paths
 from .util import CONFUSABLE_WARNING, has_confusable, safe_display
@@ -142,7 +142,7 @@ def cmd_doctor(a):
         if cfg:
             say("PASS" if cfg["admin_allowlist"] else "WARN", "管理者白名單：" + (", ".join(cfg["admin_allowlist"]) or "空"))
             if cfg["hooks"]["fail_mode"] == "open":
-                say("WARN", "掛勾為 fail-open：憲盾停止時登入檢查會直接放行")
+                say("WARN", "掛勾為 fail-open：憲盾停止時登入檢查會直接放行。可在設定檔把 hooks.fail_mode 改為 closed；屆時白名單、本機與監看模式仍放行，nginx 請改用 deploy/nginx-shield-failclosed.conf")
             else:
                 say("PASS", "掛勾為 fail-closed")
             pam = [f.name for f in Path("/etc/pam.d").glob("*") if f.is_file() and "charter-shield-pam" in f.read_text(errors="replace")]
@@ -164,7 +164,11 @@ def cmd_doctor(a):
                     good = st.st_uid == 0 and not st.st_mode & 0o077 and not os.path.islink(k)
                     say("PASS" if good else "FAIL", label + "權限" + ("正確" if good else "過寬"))
             if pam and cfg["shielding"]["storm"]["enabled"]:
-                say("WARN", "分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台")
+                pw = sshd_password_auth()
+                if pw is False:
+                    say("PASS", "sshd 未啟用密碼登入（PasswordAuthentication 與 KbdInteractiveAuthentication 皆為 no），分散式攻擊模式不會擋住金鑰登入")
+                else:
+                    say("WARN", "分散式攻擊模式期間，陌生來源的密碼登入會被擋；管理者請備妥金鑰登入或主控台" + ("" if pw else "（無法確認 sshd 是否啟用密碼登入）"))
             if cfg["mode"] == "monitor":
                 say("WARN", "目前是監看模式，不會實際封鎖")
             if not any(os.path.exists(f) for f in cfg["sources"]["web_logs"]):
@@ -211,6 +215,7 @@ def cmd_doctor(a):
                     say("WARN", "程序監看只能輪詢，短命程序容易漏掉")
             except Exception as e:
                 say("FAIL", f"控制通道：{e}")
+    hardware_doctor(say)
     print(f"DOCTOR SUMMARY pass={c['PASS']} warn={c['WARN']} fail={c['FAIL']}")
     return 1 if c["FAIL"] else 0
 
@@ -244,6 +249,93 @@ def egress_probe(cfg, u, allow, say):
         say("PASS" if good else "FAIL", f"實測 {u} 連往未允許位址" + ("被擋下" if good else "未被擋下"))
         return
     say("WARN", f"找不到可用的測試路由，略過 {u} 的連外實測")
+
+
+def sshd_password_auth():
+    """sshd 是否接受密碼類登入。回傳 True / False；無法判斷時回傳 None。"""
+    exe = shutil.which("sshd") or ("/usr/sbin/sshd" if os.path.exists("/usr/sbin/sshd") else None)
+    if not exe:
+        return None
+    try:
+        r = subprocess.run([exe, "-T"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode:
+        return None
+    vals = dict(line.split(None, 1) for line in r.stdout.splitlines() if len(line.split(None, 1)) == 2)
+    pw, kb = vals.get("passwordauthentication"), vals.get("kbdinteractiveauthentication")
+    if pw is None or kb is None:
+        return None
+    return pw == "yes" or kb == "yes"
+
+
+def hardware_doctor(say, root=""):
+    """硬體防線檢查。只警告，不因硬體狀態判定失敗；無法判定時明說。"""
+    st, why = hardware.lockdown(root)
+    say("PASS" if st == "locked" else "WARN", "電壓介面：" + why + ("" if st == "locked" else (f"；開機設定已包含 lockdown（{hardware.lockdown_configured(root)[1]}），重新開機後生效" if hardware.lockdown_configured(root)[0] else "；可用 charter-shield hardware --harden --lockdown 在開機參數加入 lockdown=integrity（重新開機後生效）")))
+    bl, src = hardware.msr_blacklisted(root)
+    say("PASS" if bl else "WARN", "msr 模組封鎖：" + (f"已設定（{src}）" if bl else "未設定（可用 charter-shield hardware --harden 加入）"))
+    loaded, builtin = hardware.msr_loaded(root), hardware.msr_builtin(root)
+    if builtin:
+        say("WARN", "msr 驅動編進核心，modprobe 封鎖無效")
+    elif loaded:
+        say("WARN", "msr 模組目前已載入" + ("，封鎖要到下次開機才生效" if bl else ""))
+    elif loaded is False:
+        say("PASS", "msr 模組目前未載入")
+    devs = hardware.msr_devices(root)
+    say("WARN" if devs else "PASS", f"/dev/cpu/*/msr：" + (f"存在 {len(devs)} 個（{devs[0]} …）" if devs else "不存在"))
+    m = hardware.microcode(root)
+    say("PASS" if m["vendor"] else "WARN", f"CPU：{m['vendor'] or '無法判定'}｜{m['model'] or ''}｜微碼 {m['revision'] or '無法判定'}" + ("｜虛擬機" if m["virtual"] else ""))
+    say("WARN" if m["plundervolt"] == "unknown" else "PASS", "Plundervolt 緩解（INTEL-SA-00289）：" + ("無法判定" if m["plundervolt"] == "unknown" else "不適用") + "，" + m["why"])
+    ok, total, detail = hardware.edac(root)
+    if ok:
+        say("PASS", f"EDAC：可讀取修正錯誤計數，目前合計 {total}（{', '.join(f'{k}={v}' for k, v in detail.items())}）")
+    else:
+        say("WARN", "EDAC：找不到 /sys/devices/system/edac/mc/*/ce_count，無法偵測 Rowhammer 跡象（沒有 ECC 記憶體或驅動未載入）")
+    try:
+        pcfg = (config.load(P.conf) if os.path.exists(P.conf) else config.defaults())["hardware"]["perfmon"]
+    except Exception:
+        pcfg = None
+    if pcfg is None:
+        pass
+    elif not pcfg["enabled"]:
+        say("PASS", "可疑程序監看（perf 計數器）：未啟用（預設關閉；可在設定檔開啟 hardware.perfmon.enabled）")
+    else:
+        ok, why = perfmon.pmu_available()
+        if ok:
+            say("PASS", "可疑程序監看（perf 計數器）：已啟用，可讀取硬體計數器")
+        else:
+            say("WARN", "可疑程序監看（perf 計數器）：已啟用，但無法偵測（" + why + "）")
+
+
+def cmd_hardware(a):
+    if os.geteuid() != 0:
+        print("需要 root"); return 1
+    if a.harden:
+        ok, msg = hardware.harden()
+        print(msg)
+        if ok:
+            print("下次開機起 modprobe 不會載入 msr。已載入的模組不會被卸載。")
+        if a.lockdown:
+            lok, msgs = hardware.lockdown_step()
+            for m in msgs:
+                print(m)
+            ok = ok and lok
+        else:
+            st, _ = hardware.lockdown()
+            have, src = hardware.lockdown_configured()
+            if st != "locked" and not have:
+                print("未修改開機設定。要一併在開機參數加入 lockdown=integrity，請加上 --lockdown（會寫入 /etc/default/grub.d 並執行 update-grub，重新開機後生效）。")
+            elif have and st != "locked":
+                print(f"開機設定已包含 lockdown（{src}），重新開機後生效。")
+        return 0 if ok else 1
+    if a.lockdown:
+        print("--lockdown 需搭配 --harden"); return 2
+    c = {"PASS": 0, "WARN": 0, "FAIL": 0}
+    def say(level, msg):
+        c[level] += 1; print(f"{level} {msg}")
+    hardware_doctor(say)
+    return 0
 
 
 def cmd_lights(a):
@@ -294,6 +386,8 @@ def main(argv=None):
     sub.add_parser("run", help="前景執行常駐程式")
     x = sub.add_parser("status", help="狀態與待審清單"); x.add_argument("--json", action="store_true")
     sub.add_parser("doctor", help="自我檢查")
+    x = sub.add_parser("hardware", help="硬體防線檢查"); x.add_argument("--harden", action="store_true", help="寫入 modprobe.d 封鎖 msr 模組")
+    x.add_argument("--lockdown", action="store_true", help="搭配 --harden：在 grub 開機參數加入 lockdown=integrity（預設不做）")
     x = sub.add_parser("verify-log", help="驗證 HMAC 紀錄鏈"); x.add_argument("--dir"); x.add_argument("--anchor", help="外部保存的 N:MAC")
     x = sub.add_parser("events", help="查看紀錄"); x.add_argument("-n", type=int, default=20); x.add_argument("--event"); x.add_argument("--json", action="store_true")
     x = sub.add_parser("approve", help="批准高風險動作"); x.add_argument("id"); x.add_argument("--confirm")
@@ -322,7 +416,7 @@ def main(argv=None):
     if a.cmd == "request":
         return done(call(cmd="request", action=a.action, target=a.target, reason=a.reason))
     return {"status": cmd_status, "doctor": cmd_doctor, "verify-log": cmd_verify, "events": cmd_events,
-            "approve": cmd_approve, "lights": cmd_lights, "egress-restore": cmd_egress_restore, "report-login": cmd_hook}[a.cmd](a)
+            "approve": cmd_approve, "hardware": cmd_hardware, "lights": cmd_lights, "egress-restore": cmd_egress_restore, "report-login": cmd_hook}[a.cmd](a)
 
 
 if __name__ == "__main__":

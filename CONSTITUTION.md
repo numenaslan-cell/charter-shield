@@ -47,8 +47,11 @@
 ## 第十五條　連外學習與歸屬（草案）
 可依觀察到的連線提出允許清單，仍須人工批准才啟用。清單可含網域。清理清單的每一項須標明是實際記錄還是推測。撤銷通知只送到本機。
 
+## 第十六條　硬體防線（草案，尚待發起人審定）
+本工具可檢查核心 lockdown、msr 模組封鎖與 `/dev/cpu/*/msr`，回報 CPU 廠牌與微碼版本，並在有 EDAC 計數器時對 ECC 修正錯誤暴增發出警報。無法取得的資訊必須寫明「無法判定」或「無法偵測」，不得推測。載入 msr 模組、開啟 MSR 裝置或修改開機設定時，提出審批並依附則記錄；審批只表示管理者已知悉，不自動還原或變更系統。封鎖 msr 模組由管理者手動執行；開機設定只在管理者明確加上 --lockdown 時才加入 lockdown=integrity。選用的可疑程序監看預設關閉，只記錄警告，不自動處置。這些檢查不能防止實體接觸造成的硬體竄改或硬體設計缺陷，也不能保證擋住已取得 root 的人。
+
 ## English summary
-Charter Shield defends only the host it runs on and never strikes back. Detections must state their reason and evidence; machine-like tempo is a heuristic, not proof of an AI attacker. Only logging, rate limiting, temporary single-IP bans, short login holds and temporary protection of targeted accounts (24 hours at most) may run automatically. Permanent bans, subnet blocks, killing processes, locking accounts and cutting a service account's egress require a human to type an exact, per-request confirmation string; a mismatch or timeout means no action. An admin allowlist is mandatory for enforcement, and protected admin accounts and critical processes are off limits. Monitor-only mode, one-step release and per-rule exceptions handle false positives. Every detection and action goes into an HMAC-chained log. The code and default thresholds are bound to this document by SHA-256; on mismatch the daemon falls back to monitoring and refuses approvals. Third-party rules keep their attribution and licenses. The six-bit appendix (APPENDIX-6BIT.md, derived from the Messiahs appendix, © 2026 陳嗣傑) is hash-bound here; its access masks persist until an admin waives them. Local cleanup and egress-allowlist changes need approval. Decoys are inert and local. Draft articles 12-15 cover time-limited suspension of password logins from unknown sources, in-memory HMAC password fingerprints, device-based exemptions on shared addresses, an opt-in retention policy, learned egress allowlists and labeled attribution.
+Charter Shield defends only the host it runs on and never strikes back. Detections must state their reason and evidence; machine-like tempo is a heuristic, not proof of an AI attacker. Only logging, rate limiting, temporary single-IP bans, short login holds and temporary protection of targeted accounts (24 hours at most) may run automatically. Permanent bans, subnet blocks, killing processes, locking accounts and cutting a service account's egress require a human to type an exact, per-request confirmation string; a mismatch or timeout means no action. An admin allowlist is mandatory for enforcement, and protected admin accounts and critical processes are off limits. Monitor-only mode, one-step release and per-rule exceptions handle false positives. Every detection and action goes into an HMAC-chained log. The code and default thresholds are bound to this document by SHA-256; on mismatch the daemon falls back to monitoring and refuses approvals. Third-party rules keep their attribution and licenses. The six-bit appendix (APPENDIX-6BIT.md, derived from the Messiahs appendix, © 2026 陳嗣傑) is hash-bound here; its access masks persist until an admin waives them. Local cleanup and egress-allowlist changes need approval. Decoys are inert and local. Draft articles 12-15 cover time-limited suspension of password logins from unknown sources, in-memory HMAC password fingerprints, device-based exemptions on shared addresses, an opt-in retention policy, learned egress allowlists and labeled attribution. Draft article 16 covers hardware checks: lockdown, the msr module and devices, microcode reporting, EDAC corrected-error spikes, and approval requests for msr or boot-setting changes; unavailable information is reported as undetermined, and physical tampering and hardware design flaws are out of scope.
 
 ## 修訂紀錄
 - 2026-12-30　建立草案。發起人指示：「做防禦端：在伺服器上偵測並擋下像 ARTEX 這種 AI 代理攻擊（高速掃描、噴灑密碼、異常連線），用憲法的閘門＋紀錄架構」
@@ -56,24 +59,27 @@ Charter Shield defends only the host it runs on and never strikes back. Detectio
 - 2026-12-30　新增第十、十一條並綁定六位元附則；第三、四條相應修訂。發起人指示：「很好。開始」（條文內容仍待審定）
 - 2026-12-30　新增第十二至十五條草案。發起人指示：「沒解決的解決 效果有限的也解決」（條文待審定）
 - 2026-12-30　公開發布；程式路徑改名為 charter-shield，並依程式審查強化實作。條文未修改，仍待審定。發起人指示：「開公開 repo numenaslan-cell/charter-shield，設好 CI、CodeQL 和分支保護，發 v0.4.0」；「憲盾確認 沒問題了？ 代碼流程跟該加強及優化的？」
+- 2026-12-30　新增第十六條草案（硬體防線）。發起人指示：「好。我們來做看看」（條文內容仍待審定）
 
 ## 附錄：執行代碼
 
 | 路徑 | SHA-256 |
 |---|---|
-| `charter_shield/__init__.py` | `ad5aabb9ced704b379138ba14581a501a0b24e591e7012f28fefcbd7ca2938fe` |
+| `charter_shield/__init__.py` | `8e80b849289b4dfbd2bf2fbd2f23a5fc97c5b6cba39056ae2b381dd16a88d9e3` |
 | `charter_shield/attrib.py` | `250047df51076ee5ec3b989dbf59ffc93a2d3269739748b66fa2357e350152b4` |
 | `charter_shield/auditlog.py` | `816721d69d7993c87d104d93e2904aa3cd01698cf152092f94eb14f2d40cbb51` |
-| `charter_shield/cli.py` | `b24df5a2548d9187694a962e27cb73a59ee032e36d53a8d9620a9f7b90279cb3` |
+| `charter_shield/cli.py` | `b59bd9b5cd33d5500c8046a6f641a5a030befba79476e680eb1c6bbb4263e785` |
 | `charter_shield/collect.py` | `99f5922820132d7c41af2886d472498661a5573524118b010492b7fb31dbf920` |
-| `charter_shield/config.py` | `087d42c25ea8b12b7521bc64caa71425335ab1a92f77ad2a1d3cc718d36bb1a8` |
-| `charter_shield/daemon.py` | `ecbce4af5e0aeeb05f16f9230f145004783d29bcf21b6502c6b8337eb810d550` |
+| `charter_shield/config.py` | `3300f7fe6117c3ddad4240e42b03f9cc857c0f111bcb98c3a7f97d1ff522092e` |
+| `charter_shield/daemon.py` | `75576ecca40f84ae9d14d154ff445d75bdfada1967a3620933a9755cf40e2f6a` |
 | `charter_shield/detect.py` | `e0e9c5b0cdd087b48aa3fb48c7c086179e4f5c9bcd3b752be9b1c73aacec96b2` |
 | `charter_shield/firewall.py` | `39d7838def07b37551bf86b86c8290f2ee0c98ada7ab602b281e73d9c7da35e6` |
-| `charter_shield/gate.py` | `e3085c1774001c2da983d1c9a9f754bcf6de682374f98023ab207d32dd5e32ec` |
+| `charter_shield/gate.py` | `bd9504795647fb58fc31831c0a627dda55bb3313497d0dd16e1c89bd80553c57` |
+| `charter_shield/hardware.py` | `31c14caacb0ce5ff1097369f70c1b5ebd23637a48af03044b5f55c3c9b6669a3` |
 | `charter_shield/hooks.py` | `641b258343fff1a2b36ba7a398337d74cc44807b2723f7ecbc139a2df19acdad` |
 | `charter_shield/integrity.py` | `fc652eb8c56599ed315aecfc86e4067375c0a0b56169a56d94d18a240f793803` |
-| `charter_shield/lights.py` | `8c70fe68f45c5a2172483ffbcce317fcd9b1e0727c79aa53c59fd264ca4666ce` |
+| `charter_shield/lights.py` | `7cfa0167730a03d72520a2109367964f1b19d9227e29a519ba941b6f0ad32095` |
+| `charter_shield/perfmon.py` | `2a19bdb1c33afc325f7c9166f7d9b98fd5758201828227a84cda73f8334301b8` |
 | `charter_shield/policy.py` | `ff298ed7d632b16f0632397888c8f6dca1f8e6ae85823e5d7fe1490079c6a0df` |
 | `charter_shield/signatures.py` | `402f3f4d3f1005f08c46bd8c38edad53450601aa60fc25df37684cfe4282c057` |
 | `charter_shield/util.py` | `cbe044b6cb165ecd7dcf131760611f9ea6c2f0b0caa43e9dd97c1ed244301892` |
@@ -88,5 +94,5 @@ Charter Shield defends only the host it runs on and never strikes back. Detectio
 | `deploy/sshd-keys-only.conf` | `82701d01a80596ee61ca2e860521582cec6b518755e31dc44ef18c8685c2d0f9` |
 | `deploy/sshd-mfa.conf` | `063e289d44928bd523806e99ea496e302163c3661bc1ecd8aabb836f3753c994` |
 | `APPENDIX-6BIT.md` | `ea8f2e88cb7da7b5a77619048b3277696a738b2989a7848f4fd08c02907094e1` |
-| `config/default.json` | `c969f1b6faa8cbf62d9b6ab5c974a64e57429f93d8eede624a4b58f658c35e7e` |
+| `config/default.json` | `ccaddb54d25558822ce0d6922ddecb4a73401f8b336379f57c34ff1265c179ec` |
 | `install.sh` | `8c1fcab00564a4b139bc0be8e0a508e363c893238e30b9b6b7603006a6bbe0d2` |
