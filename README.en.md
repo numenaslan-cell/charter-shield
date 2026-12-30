@@ -88,7 +88,7 @@ The config file holds overrides only; see `config/default.json`. Remove with `su
 
 ## Limits
 
-- Not supported behind a CDN or reverse proxy.
+- Sites behind a CDN or reverse proxy are supported when `proxy.enabled` is turned on with explicit `trusted_proxies` or `proxy.cloudflare.enabled` (see `deploy/nginx-proxy-realip.conf` and `deploy/nginx-shield-proxy.conf`). Enforcement happens at the nginx `auth_request` hook layer (and optionally via the Cloudflare API, off by default, token read from env var only, tested against a local mock only); proxy IPs are never nft-banned. Direct TCP sources (SSH, port scans) still use the peer IP.
 - Lights do not expire by default; false positives need a manual `waive`.
 - Attackers can keep storm mode active and block password logins from new locations. Keep key-based or console access.
 - IPv6 detection and bans are per address. Spoofed SYNs can get a third party temporarily banned.

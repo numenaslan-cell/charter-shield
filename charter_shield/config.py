@@ -149,6 +149,32 @@ def validate(cfg):
         raise ConfigError("hardware.perfmon.samples 至少 1，max_processes 最多 4096")
     if cfg["rules"]["tempo_sustained"]["window"] < 10:
         raise ConfigError("tempo_sustained.window 至少 10 秒")
+    pr = cfg["proxy"]
+    if pr["enforce_at"] not in ("hook", "both"):
+        raise ConfigError("proxy.enforce_at 只能是 hook 或 both")
+    for hname in pr["headers"]:
+        if hname not in ("CF-Connecting-IP", "X-Forwarded-For", "X-Real-IP"):
+            raise ConfigError(f"不支援的代理標頭：{hname}")
+    for n in pr["trusted_proxies"]:
+        try:
+            net = ipaddress.ip_network(n, strict=False)
+        except ValueError:
+            raise ConfigError(f"proxy.trusted_proxies 位址不合法：{n}")
+        if "%" in n or (net.version == 6 and net.network_address.ipv4_mapped):
+            raise ConfigError(f"proxy.trusted_proxies 不接受帶介面範圍或映射位址：{n}")
+        if net.prefixlen == 0:
+            raise ConfigError(f"proxy.trusted_proxies 不可包含全網段：{n}")
+    cf = pr["cloudflare"]
+    if cf["ban_mode"] not in ("block", "managed_challenge", "challenge"):
+        raise ConfigError("proxy.cloudflare.ban_mode 只能是 block、managed_challenge 或 challenge")
+    if not re.fullmatch(r"[A-Z0-9_]{1,64}", cf["api_token_env"]):
+        raise ConfigError("proxy.cloudflare.api_token_env 必須是環境變數名稱")
+    for uk in ("ips_v4_url", "ips_v6_url", "api_base_url"):
+        u = cf[uk]
+        if not (u.startswith("https://") or u.startswith("http://127.0.0.1") or u.startswith("http://[::1]")):
+            raise ConfigError(f"proxy.cloudflare.{uk} 必須使用 https://（或本機測試位址）")
+    if cf["cache_file"] and (not cf["cache_file"].startswith("/") or ".." in cf["cache_file"].split("/")):
+        raise ConfigError("proxy.cloudflare.cache_file 必須是絕對路徑且不可含 ..")
     return cfg
 
 

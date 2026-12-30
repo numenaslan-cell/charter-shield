@@ -87,11 +87,19 @@ def serve(listen, ask, max_slow):
                 u = urlsplit(self.path)
             except ValueError:
                 return self.send(400)
+            peer_hdr = self.headers.get("X-Shield-Peer", "")
+            raw_peer = peer_hdr or self.headers.get("X-Real-IP", "")
             try:
-                ip = norm_ip(self.headers.get("X-Real-IP", ""))
+                ip = norm_ip(raw_peer)
             except ValueError:
                 return self.send(400)
-            q = {"ip": ip, "uri": self.headers.get("X-Original-URI", "/")[:2000], "ua": self.headers.get("User-Agent", "")[:500],
+            proxy_headers = {
+                "CF-Connecting-IP": self.headers.get("CF-Connecting-IP", "")[:256],
+                "X-Forwarded-For": self.headers.get("X-Forwarded-For", "")[:1024],
+                "X-Real-IP": self.headers.get("X-Real-IP", "")[:256] if peer_hdr else "",
+            }
+            q = {"ip": ip, "proxy_headers": proxy_headers,
+                 "uri": self.headers.get("X-Original-URI", "/")[:2000], "ua": self.headers.get("User-Agent", "")[:500],
                  "area": parse_qs(u.query).get("area", [""])[0], "user": self.headers.get("X-Shield-User", "")[:128],
                  "authed": self.headers.get("X-Shield-Auth") == "1", "mfa": self.headers.get("X-Shield-MFA") == "1",
                  "device": cookie(self.headers.get("Cookie", "")),
@@ -102,6 +110,8 @@ def serve(listen, ask, max_slow):
             r = ask(op, q)
             if r is None:
                 return self.send(503)
+            if r.get("error") == "bad_proxy_header":
+                return self.send(400, "bad proxy header")
             if r.get("delay") and slow.acquire(blocking=False):
                 try:
                     threading.Event().wait(r["delay"])

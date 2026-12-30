@@ -193,7 +193,7 @@ class Host:
 
 
 class Gate:
-    def __init__(self, cfg, log, fw, host=None, clock=time.time, mode=None, egress=None, replay_only_egress=False):
+    def __init__(self, cfg, log, fw, host=None, clock=time.time, mode=None, egress=None, replay_only_egress=False, proxy=None, cf_api=None):
         self.only_egress = replay_only_egress
         self.cfg, self.log, self.fw = cfg, log, fw
         self.host, self.clock = host or Host(), clock
@@ -225,8 +225,25 @@ class Gate:
         self.basis = {}          # (src,item) -> basis
         self.recent = deque()
         self.open = {}           # 已批准但還沒有結果的請求
+        self.proxy = proxy
+        self.cf_api = cf_api
+        self.proxied = {}        # 曾透過受信任代理連入的真實用戶端 IP -> ts
+        self.cf_rules = {}       # ip -> Cloudflare access rule id
         self.on_forget = lambda ip: None
         self._replay()
+
+    def mark_proxied(self, ip):
+        cap(self.proxied, 50000)
+        self.proxied[ip] = self.clock()
+
+    def is_proxied(self, ip):
+        t = self.proxied.get(ip, 0)
+        return bool(t and abs(self.clock() - t) <= 86400)
+
+    def _use_proxy_layer(self, ip):
+        if not (self.proxy and self.proxy.enabled):
+            return False
+        return self.proxy.enforce_at == "hook" or self.is_proxied(ip)
 
     # ---------- 狀態重建 ----------
     def _apply(self, row):
@@ -301,7 +318,7 @@ class Gate:
                     del m[ip]
                     continue
                 until = m[ip] = min(until, now + MAX_TEMP_BAN)   # 時鐘倒退也不超過上限
-                if not (m is self.bans and self.cfg["shielding"]["shared"]["hook_only"]):
+                if not (m is self.bans and (self.cfg["shielding"]["shared"]["hook_only"] or (self.proxy and self.proxy.enabled and self.proxy.enforce_at == "hook"))):
                     fn(ip, until - now)
         for m in (self.holds, self.guards):
             for k in m:
@@ -348,6 +365,8 @@ class Gate:
                 ip = norm_ip(target)
                 if self._shielded(ip):
                     raise Refused("目標在管理者白名單內，或是本機位址")
+                if self.proxy and self.proxy.enabled and self.proxy.is_trusted(ip):
+                    raise Refused("目標屬於受信任代理或 CDN 網段，禁止於防火牆封鎖")
                 if action == "perm_ban":
                     one = ipaddress.ip_network(ip)
                     if any(_net(o) != one and _net(o).version == one.version and _net(o).overlaps(one) for o in self.perms):
@@ -363,6 +382,8 @@ class Gate:
                     raise Refused(f"網段太大（最大 /{lim}）")
                 if self._overlaps(net):
                     raise Refused("網段涵蓋管理者白名單或本機位址")
+                if self.proxy and self.proxy.enabled and self.proxy.overlaps_trusted(net):
+                    raise Refused("網段涵蓋受信任代理或 CDN 網段")
                 if any(_net(o) != net and _net(o).version == net.version and _net(o).overlaps(net) for o in self.perms):
                     raise Refused("與既有的永久封鎖重疊，請先解除")
                 return str(net)
@@ -644,8 +665,8 @@ class Gate:
             if self.holds.get(ip, 0) > now:
                 return False
             secs = self.r["hold_seconds"]
-            if not sync and self.cfg["shielding"]["shared"]["hook_only"]:
-                sync = True          # 只在掛勾層處置時不動防火牆
+            if not sync and (self.cfg["shielding"]["shared"]["hook_only"] or self._use_proxy_layer(ip)):
+                sync = True          # 只在掛勾層或反向代理後方處置時不動防火牆
             if not sync:
                 try:
                     self.fw.ban(ip, secs)
@@ -667,14 +688,30 @@ class Gate:
         self.blocked_at[ip] = now
         cap(self.blocked_at, 50000)
         # 偵測紀錄已先寫入，這裡直接執行以縮短封鎖延遲
-        hook_only = action == "temp_ban" and self.cfg["shielding"]["shared"]["hook_only"]
+        via_proxy = self._use_proxy_layer(ip)
+        hook_only = (action == "temp_ban" and self.cfg["shielding"]["shared"]["hook_only"]) or via_proxy
         try:
             if not hook_only:
                 (self.fw.ban if action == "temp_ban" else self.fw.slow)(ip, secs)
         except Exception as e:
             self._w("failed", action=action, target=ip, ref=ref, error=str(e)[:300])
             return False
-        self._w("executed", action=action, target=ip, ref=ref, mode=self.mode, by="auto", at=now, until=now + secs, seconds=secs, **({"hook_only": True} if hook_only else {}))
+        cf_rule = None
+        if via_proxy and action == "temp_ban" and self.cf_api and self.cf_api.enabled and self.mode == "enforce":
+            try:
+                cf_rule = self.cf_api.ban(ip, secs)
+                if cf_rule:
+                    self.cf_rules[ip] = cf_rule
+            except Exception as e:
+                self._w("failed", action="cloudflare_ban", target=ip, ref=ref, error=str(e)[:300])
+        extra_meta = {}
+        if hook_only:
+            extra_meta["hook_only"] = True
+        if via_proxy:
+            extra_meta["via_proxy"] = True
+        if cf_rule:
+            extra_meta["cf_rule"] = cf_rule
+        self._w("executed", action=action, target=ip, ref=ref, mode=self.mode, by="auto", at=now, until=now + secs, seconds=secs, **extra_meta)
         if action == "temp_ban":
             h = [t for t in self.history.get(ip, []) if t >= now - self.r["repeat_window_seconds"]]
             if len(h) >= self.r["repeat_bans_for_perm"]:
@@ -716,6 +753,12 @@ class Gate:
         for m in (self.bans, self.slows, self.holds, self.guards):
             for ip in [i for i, u in m.items() if u <= now]:
                 del m[ip]
+                if m is self.bans and ip in self.cf_rules and self.cf_api:
+                    rid_cf = self.cf_rules.pop(ip, None)
+                    try:
+                        self.cf_api.unban(rid_cf)
+                    except Exception:
+                        pass
         self.guard_last = {k: v for k, v in self.guard_last.items() if k in self.guards}
         if len(self.history) > 20000:
             w = self.r["repeat_window_seconds"]
@@ -842,6 +885,12 @@ class Gate:
                 for m, k in ((self.bans, "ban"), (self.slows, "slow")):
                     if key in m:
                         self.fw.remove(k, key); done.append(k)
+                        if m is self.bans and key in self.cf_rules and self.cf_api:
+                            rid_cf = self.cf_rules.pop(key, None)
+                            try:
+                                self.cf_api.unban(rid_cf)
+                            except Exception:
+                                pass
                 self.on_forget(key)
             if not done:
                 return {"ok": True, "msg": f"已解除 {net}"} if found else {"ok": False, "msg": "這個目標目前沒有處置"}

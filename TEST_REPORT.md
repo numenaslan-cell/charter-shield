@@ -1,4 +1,26 @@
-# 測試報告（2026-12-30，v0.5.0）
+# 測試報告（2026-12-30，v0.6.0）
+
+開發方自行測試，無獨立檢驗，未在真實流量上量誤判率。環境為同一台 Debian 13 VM（QEMU TCG，核心 6.12），已開啟 `lockdown=integrity`。
+
+| 項目 | 結果 | 紀錄 |
+|---|---|---|
+| 單元測試 | 129/129 | reports/unit-v0.6.0.txt |
+| v0.6 端對端（可信代理與 Cloudflare） | 18/18 | reports/e2e-v06-v0.6.0.txt |
+| v0.5 端對端（硬體防線） | 27/27 | reports/e2e-v05-v0.6.0.txt |
+| v0.4 端對端 | 33/33 | reports/e2e-v04-v0.6.0.txt |
+| v0.3 端對端 | 62/62 | reports/e2e-v03-v0.6.0.txt |
+| v0.2 回歸 | 61/61 | reports/e2e-v02-v0.6.0.txt |
+
+## 說明
+
+- v0.6 未修改開機還原或 systemd 單元，因此本輪未重跑 v0.5／v0.4 實際重開機測試（沿用 v0.5.0 結果）。
+- v0.3 稍早一輪以互動 SSH 執行時，因測試腳本繼承了 SSH 工作階段譜系（10.0.2.2），fanotify 將模擬植入的網頁檔歸屬至管理 SSH 來源，導致 V=0 清理清單缺少檔案與程序（60/62）；改以脫離工作階段（`setsid`）重跑後，62/62 全部通過。
+- Cloudflare IP 網段快取與選用的 Cloudflare Access Rules API 均僅以本機模擬伺服器測試，未呼叫真實 Cloudflare API 或真實帳號。
+- 其餘硬體限制與 v0.5.0 相同：無 PMU（perfmon 僅單元測試）、無 ECC／EDAC、非 Intel CPU（Plundervolt 標為不適用）。
+
+---
+
+# 前一版測試報告（2026-12-30，v0.5.0）
 
 開發方自行測試，無獨立檢驗，未在真實流量上量誤判率。環境為同一台 Debian 13 VM（QEMU TCG，核心 6.12），已開啟 `lockdown=integrity`。
 
