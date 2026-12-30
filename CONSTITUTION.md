@@ -83,7 +83,7 @@ Charter Shield defends only the host it runs on and never strikes back. Detectio
 | `charter_shield/lights.py` | `7cfa0167730a03d72520a2109367964f1b19d9227e29a519ba941b6f0ad32095` |
 | `charter_shield/perfmon.py` | `2a19bdb1c33afc325f7c9166f7d9b98fd5758201828227a84cda73f8334301b8` |
 | `charter_shield/policy.py` | `ff298ed7d632b16f0632397888c8f6dca1f8e6ae85823e5d7fe1490079c6a0df` |
-| `charter_shield/proxy.py` | `ee4fb54e843342fbff4aa0ace5ddf7f68690fd7e892359f55945b8a890cf72c3` |
+| `charter_shield/proxy.py` | `e6824558ddefa5b8816924ea1896935826e24bed899815a43abbd86173ea5a59` |
 | `charter_shield/signatures.py` | `402f3f4d3f1005f08c46bd8c38edad53450601aa60fc25df37684cfe4282c057` |
 | `charter_shield/util.py` | `cbe044b6cb165ecd7dcf131760611f9ea6c2f0b0caa43e9dd97c1ed244301892` |
 | `deploy/charter-shield-egress.service` | `d332feb0a0268543949435eb1b7d69a912f1c4e6754660233fa28ad4de76365e` |
